@@ -15,6 +15,19 @@ constexpr int64_t kDefaultTtlMs = 0;
 constexpr char kDefaultCacheScope[] = "private";
 constexpr char kEtagKey[] = "etag";
 constexpr size_t kEtagMaxBytes = 8u * 1024u * 1024u;
+constexpr size_t kMaxElicitMultiSelectOptions = 1000;
+
+void ValidateElicitContent(const std::optional<JsonValue>& content) {
+    if (!content || !content->IsObject()) return;
+    for (const auto& [key, value] : content->GetObject()) {
+        (void)key;
+        if (!value.IsArray()) continue;
+        if (value.Size() > kMaxElicitMultiSelectOptions) {
+            throw McpError(McpErrorCode::InvalidParams,
+                "elicitation multi-select content exceeds 1000 options");
+        }
+    }
+}
 
 std::atomic<bool>& EtagEnabledFlag() {
     static std::atomic<bool> flag{false};
@@ -481,6 +494,7 @@ InputRequiredResult DeserializeInputRequiredResult(const JsonValue& j) {
 }
 
 JsonValue SerializeElicitResult(const ElicitResult& v) {
+    ValidateElicitContent(v.content);
     JsonValue obj(JsonValue::object_tag);
     if (v.action.empty()) {
         MCP_LOG(Warning,
@@ -500,6 +514,7 @@ ElicitResult DeserializeElicitResult(const JsonValue& j) {
     auto* action = j.Find("action");
     if (action && action->IsString()) v.action = action->GetString();
     detail::DeserializeOptional(j, "content", v.content);
+    ValidateElicitContent(v.content);
     auto* rt = j.Find(detail::kResultType);
     if (rt) v.result_type = DeserializeResultType(*rt);
     detail::DeserializeOptional(j, detail::kMeta, v.meta);

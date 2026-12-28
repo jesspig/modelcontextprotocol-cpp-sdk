@@ -2,6 +2,19 @@
 
 set -e
 
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    cat <<'EOF'
+Usage: scripts/run-conformance.sh [server|client| --help] [extra conformance args...]
+
+Runs @modelcontextprotocol/conformance@0.2.0 against the local C++ fixture.
+  MODE=server|client (default: server)
+  CONFORMANCE_SPEC_VERSION=2025-11-25 (legacy) | 2026-07-28 (modern, --requirements)
+  PORT=3010, BUILD_PRESET=debug
+  Extra args are forwarded to the referee (e.g. --suite extensions, --suite auth, --force).
+EOF
+    exit 0
+fi
+
 MODE="${1:-server}"
 shift || true
 
@@ -14,10 +27,10 @@ case "${CONFORMANCE_SPEC_VERSION}" in
 2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
 *) BASELINE="tests/conformance/baseline.yaml" ;;
 esac
-CONFORMANCE_PKG="@modelcontextprotocol/conformance@0.2.0-alpha.12"
+CONFORMANCE_PKG="@modelcontextprotocol/conformance@0.2.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="${MCP_CONFORMANCE_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || (cd "${SCRIPT_DIR}/.." && pwd))}"
 cd "${REPO_ROOT}"
 
 BIN_DIR="build/${BUILD_PRESET}/examples/conformance"
@@ -48,6 +61,49 @@ resolve_binary() {
 
 run_referee() {
     npx -y "${CONFORMANCE_PKG}" "$@"
+}
+
+parse_baseline_entries() {
+    local current="server" line trimmed inline id
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        trimmed="${trimmed%%#*}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        case "$trimmed" in
+            server:*) current="server" ;;
+            client:*) current="client" ;;
+        esac
+        case "$trimmed" in
+            server:*\[*\]*|client:*\[*\]*)
+                inline="${trimmed#*\[}"
+                inline="${inline%\]*}"
+                for id in ${inline//,/ }; do
+                    if [[ -n "$id" ]]; then echo "${current}:${id}"; fi
+                done
+                ;;
+            -*)
+                id="${trimmed#- }"
+                id="${id#"${id%%[![:space:]]*}"}"
+                if [[ -n "$id" ]]; then echo "${current}:${id}"; fi
+                ;;
+        esac
+    done < "$1"
+}
+
+check_baseline_growth() {
+    local old_file="$1" new_file="$2"
+    local -A old_entries=()
+    local key
+    while IFS= read -r key; do
+        old_entries["$key"]=1
+    done < <(parse_baseline_entries "$old_file")
+    while IFS= read -r key; do
+        if [[ -z "${old_entries[$key]+x}" ]]; then
+            echo "BLOCKED: baseline grew with $key" >&2
+            return 1
+        fi
+    done < <(parse_baseline_entries "$new_file")
+    echo "OK: no new baseline entries"
 }
 
 case "${MODE}" in
@@ -140,8 +196,15 @@ client)
             "$@"
     fi
     ;;
+baseline-check)
+    if [[ $# -lt 2 ]]; then
+        echo "Usage: $0 baseline-check <old.yaml> <new.yaml>" >&2
+        exit 2
+    fi
+    check_baseline_growth "$1" "$2"
+    ;;
 *)
-    echo "Usage: $0 [server|client] [extra conformance args...]"
+    echo "Usage: $0 [server|client|baseline-check] [extra conformance args...]"
     exit 1
     ;;
 esac

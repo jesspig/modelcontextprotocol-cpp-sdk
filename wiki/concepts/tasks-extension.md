@@ -60,6 +60,10 @@ referee `@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `list --requireme
 
 结论：本 SDK 的任务扩展**核心 wire 契约与 schema 形状已对齐官方定义**，但 conformance 的 10 个 tasks 扩展场景仍有 26 项未通过（fixture 能力覆盖缺口，非 core MUST 回归）；已逐场景留证，等待后续补齐 fixture 后复跑，不写基线、不声称全绿。证据见 `.handoff/evidence/T-21/extensions-tasks-skills/` 与 `schema-positive-negative.md`。
 
+## 独立 TasksExtension 适配层（T-17，Experimental）
+
+`include/mcp/ext/TasksExtension.hpp` 提供 TS 2.6.0 语义的独立适配层（默认关闭，`TasksExtensionOptions::enabled` 显式开启，仅 `2026-07-28` 时代服务），补齐 principal 绑定、能力门控 `-32021`（`data.requiredCapabilities.tasks`）、`CreateToolTask` 工具任务句柄与六方法生命周期；owner 与 `authorized_scopes` 双重归属校验，跨 principal 或 scope 不足统一 `InvalidParams`（`data.kind = "task"`）。工具名与参数绑定由扩展侧表维护，兼容未覆写 `BindTaskTool` 的 `InMemoryTaskStore`，并在 `tasks/get|update|cancel|result|list` 结果中注入 `toolName`/`toolArguments`；`ReclaimExpired`/`tasks/delete` 同步清理状态消息与绑定。底层 `IMcpTaskStore` 与 `FileTaskStore` 签名及终态 TTL 语义不变（A 类新增）；与 `McpServer`/`WireCodec`/conformance 的统一接线由 T-24 完成。
+
 ## 相关页面
 
 - [/classes/wire-codec.md](../classes/wire-codec.md) — 时代方法集合与 `ValidateTaskHeaders`

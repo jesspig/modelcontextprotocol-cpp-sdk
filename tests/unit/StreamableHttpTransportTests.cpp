@@ -2,6 +2,7 @@
 #include <mcp/transport/StreamableHttpServerTransport.hpp>
 #include <mcp/Transport.hpp>
 #include <mcp/JsonRpc.hpp>
+#include <mcp/McpTypes.hpp>
 #include <mcp/http/HttpServer.hpp>
 #include <mcp/http/SessionStore.hpp>
 #include <mcp/ext/DPoP.hpp>
@@ -4169,4 +4170,194 @@ TEST(StreamableHttpTransportTest, AutoDetectFallbackCanBeDisabledByControl) {
     EXPECT_EQ(mock.mcp_posts.load(), 1);
     EXPECT_EQ(mock.sse_gets.load(), 0);
     EXPECT_EQ(mock.message_posts.load(), 0);
+}
+
+TEST(StreamableHttpEtagTest, PrivateEtagIsBoundToPrincipalOnConditionalRequests) {
+    SetEtagCacheEnabled(true);
+    auto port = PickFreePort(kTestBasePort + 2650);
+    StreamableHttpServerOptions opts;
+    opts.port = port;
+    opts.stateless = true;
+    opts.bearer_auth = StreamableHttpServerOptions::BearerAuthConfig{};
+    opts.bearer_auth->resource_metadata_url =
+        "http://127.0.0.1:" + std::to_string(port) +
+        "/.well-known/oauth-protected-resource";
+    opts.bearer_auth->serve_metadata_endpoint = false;
+    opts.bearer_auth->verify = [](const std::string& token) {
+        AuthResult result;
+        result.ok = token == "alice-token" || token == "bob-token";
+        if (token == "alice-token") result.principal = "alice";
+        if (token == "bob-token") result.principal = "bob";
+        return result;
+    };
+    StreamableHttpServerTransport server(opts);
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    const std::string body =
+        R"({"jsonrpc":"2.0","id":42,"method":"tools/list","params":{}})";
+    auto call = [&](const std::string& token, const std::string& inm) {
+        session_isolation_test_impl::HeaderMap headers;
+        headers["Authorization"] = session_isolation_test_impl::Bearer(token);
+        if (!inm.empty()) headers["If-None-Match"] = inm;
+        mcp::detail::net::HttpResponseInfo out;
+        std::thread caller([&] {
+            out = session_isolation_test_impl::SendHttp("POST", port, body, headers);
+        });
+        std::promise<void> one;
+        auto one_future = one.get_future();
+        JsonRpcRequest received;
+        server.GetMessageChannel().AsyncReceive(
+            [&](std::error_code ec, JsonRpcMessage msg) {
+                if (!ec) {
+                    if (auto* req = AsRequest(msg)) received = *req;
+                }
+                try { one.set_value(); } catch (...) {}
+            });
+        one_future.wait();
+        JsonRpcResponse response;
+        response.id = received.id;
+        response.session_id = received.session_id;
+        JsonValue result(JsonValue::object_tag);
+        result["tools"] = JsonValue(JsonValue::array_tag);
+        result["etag"] = JsonValue("result-hash");
+        result["cacheScope"] = JsonValue("private");
+        result["ttlMs"] = JsonValue(int64_t(60000));
+        result["resultType"] = JsonValue("complete");
+        response.result = std::move(result);
+        server.SendMessageAsync(JsonRpcMessage(std::move(response)));
+        caller.join();
+        return out;
+    };
+
+    auto alice_first = call("alice-token", {});
+    ASSERT_EQ(alice_first.status_code, 200);
+    const auto alice_etag =
+        streamable_http_bearer_test_impl::HeaderOf(alice_first, "etag");
+    ASSERT_FALSE(alice_etag.empty());
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_first, "cache-control"),
+        "private, no-cache");
+
+    auto alice_hit = call("alice-token", alice_etag);
+    EXPECT_EQ(alice_hit.status_code, 304);
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_hit, "etag"), alice_etag);
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_hit, "cache-control"),
+        "private, no-cache");
+    EXPECT_TRUE(alice_hit.body.empty());
+
+    auto bob_attempt = call("bob-token", alice_etag);
+    EXPECT_EQ(bob_attempt.status_code, 200);
+    EXPECT_NE(streamable_http_bearer_test_impl::HeaderOf(bob_attempt, "etag"), alice_etag);
+
+    server.Close();
+    SetEtagCacheEnabled(false);
+}
+
+TEST(StreamableHttpTransportTest, ClientInjectsValidTraceContextAsHeaders) {
+    auto port = PickFreePort(kTestBasePort + 2090);
+    mcp::HttpServer mock(port);
+    std::mutex mtx;
+    std::unordered_map<std::string, std::string> captured;
+    mock.SetHandler("POST", "/mcp",
+        [&](const mcp::HttpRequest& req, mcp::HttpResponse& resp) {
+            std::lock_guard<std::mutex> lock(mtx);
+            for (const auto& [k, v] : req.headers) {
+                std::string lower;
+                for (char ch : k)
+                    lower.push_back(ch >= 'A' && ch <= 'Z' ?
+                        static_cast<char>(ch - 'A' + 'a') : ch);
+                captured[lower] = v;
+            }
+            resp.status_code = 200;
+            resp.status_text = "OK";
+            resp.body = R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+            resp.headers["content-type"] = "application/json";
+        });
+    mock.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    HttpClientTransportOptions opts;
+    opts.endpoint = "http://127.0.0.1:" + std::to_string(port) + "/mcp";
+    opts.stateless = true;
+    StreamableHttpClientTransport client(opts);
+    auto transport = client.Connect();
+    ASSERT_NE(transport, nullptr);
+
+    JsonRpcRequest call;
+    call.id = 1;
+    call.method = "tools/list";
+    JsonValue meta(JsonValue::object_tag);
+    meta["traceparent"] = JsonValue("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    meta["tracestate"] = JsonValue("vendor=value");
+    meta["baggage"] = JsonValue("userId=42");
+    call.meta = meta;
+    transport->SendMessageAsync(std::move(call));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    transport->Close();
+    mock.Stop();
+
+    std::lock_guard<std::mutex> lock(mtx);
+    EXPECT_EQ(captured["traceparent"],
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    EXPECT_EQ(captured["tracestate"], "vendor=value");
+    EXPECT_EQ(captured["baggage"], "userId=42");
+}
+
+TEST(StreamableHttpTransportTest, ServerBridgesTraceHeadersIntoMetaAndResponse) {
+    auto port = PickFreePort(kTestBasePort + 2092);
+    StreamableHttpServerOptions opts;
+    opts.port = port;
+    opts.stateless = true;
+    StreamableHttpServerTransport server(opts);
+    std::promise<JsonValue> captured;
+    auto captured_future = captured.get_future();
+    std::once_flag once;
+    std::function<void(std::error_code, JsonRpcMessage)> on_message;
+    on_message = [&](std::error_code ec, JsonRpcMessage msg) {
+        if (ec) return;
+        auto* req = AsRequest(msg);
+        if (!req) return;
+        std::call_once(once, [&] {
+            captured.set_value(req->meta.value_or(JsonValue(JsonValue::object_tag)));
+        });
+        RespondWithResult(server, req->id, nullptr);
+        server.GetMessageChannel().AsyncReceive(on_message);
+    };
+    std::thread consumer([&] {
+        server.GetMessageChannel().AsyncReceive(on_message);
+    });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto headers = StatelessModernHeaders("tools/list");
+    headers["traceparent"] = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    headers["tracestate"] = "vendor=value";
+    headers["baggage"] = "userId=42";
+    std::string body = std::string(R"({"jsonrpc":"2.0","id":731,"method":"tools/list","params":{)") +
+                       std::string(kStatelessMetaFull) + "}}";
+    auto resp = HoldOpenPost(port, body, headers);
+    EXPECT_EQ(resp.status_code, 200);
+    ASSERT_EQ(captured_future.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    auto meta = captured_future.get();
+    ASSERT_TRUE(meta.IsObject()) << meta.Dump();
+    ASSERT_TRUE(meta.Contains("traceparent")) << meta.Dump();
+    ASSERT_TRUE(meta.Contains("tracestate")) << meta.Dump();
+    ASSERT_TRUE(meta.Contains("baggage")) << meta.Dump();
+    EXPECT_EQ(meta["traceparent"].GetString(), headers["traceparent"]);
+    EXPECT_EQ(meta["tracestate"].GetString(), "vendor=value");
+    EXPECT_EQ(meta["baggage"].GetString(), "userId=42");
+    EXPECT_EQ(HeaderOf(resp, "traceparent"), headers["traceparent"]);
+    EXPECT_EQ(HeaderOf(resp, "tracestate"), "vendor=value");
+    EXPECT_EQ(HeaderOf(resp, "baggage"), "userId=42");
+
+    auto bad_headers = StatelessModernHeaders("tools/list");
+    bad_headers["traceparent"] = "00-abc-def-01";
+    std::string bad_body = std::string(R"({"jsonrpc":"2.0","id":732,"method":"tools/list","params":{)") +
+                           std::string(kStatelessMetaFull) + "}}";
+    auto bad_resp = HoldOpenPost(port, bad_body, bad_headers);
+    EXPECT_EQ(bad_resp.status_code, 200);
+    EXPECT_TRUE(HeaderOf(bad_resp, "traceparent").empty());
+
+    server.Close();
+    consumer.join();
 }

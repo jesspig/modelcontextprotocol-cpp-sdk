@@ -7,9 +7,14 @@
 #include <mcp/McpTypes.hpp>
 #include <mcp/McpVersion.hpp>
 #include <mcp/SpanHooks.hpp>
+#include <mcp/ext/EventsClient.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
+#include <mcp/ext/Middleware.hpp>
+#include <mcp/protocol/MessageFilter.hpp>
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -78,6 +83,13 @@ struct MCP_API ClientOptions {
 
     std::function<void()> on_transport_close;
     std::function<void(std::string_view)> on_transport_error;
+
+    std::optional<ext::events::EventsClientOptions> events_options;
+    std::shared_ptr<ext::MiddlewareChain> middleware_chain;
+    std::shared_ptr<ext::ExtensionRegistry> extension_registry;
+    std::shared_ptr<FilterPipeline> incoming_filters;
+    std::shared_ptr<FilterPipeline> outgoing_filters;
+    std::shared_ptr<class OAuthFlowClient> oauth_flow_client;
 
 };
 

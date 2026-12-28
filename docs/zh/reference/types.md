@@ -77,7 +77,7 @@
 | `RequestMeta.client_info` / `client_capabilities` | `optional<Implementation>` / `optional<ClientCapabilities>` | `nullopt` | 仅 `initialize` 期填充 |
 | `RequestMeta.log_level` | `std::optional<LoggingLevel>` | `nullopt` | 客户端要求的日志级别 |
 | `RequestMeta.extensions` | `std::optional<JsonValue>` | `nullopt` | `_meta` 扩展槽 |
-| `RequestMeta.traceparent` / `tracestate` / `baggage` | `std::optional<std::string>` ×3 | `nullopt` | W3C 追踪上下文，喂给 span 钩子 |
+| `RequestMeta.traceparent` / `tracestate` / `baggage` | `std::optional<std::string>` ×3 | `nullopt` | W3C 追踪上下文（按 W3C 格式校验，非法值忽略）；喂给 span 钩子并桥接 HTTP 同名头 |
 | `CacheHint.ttl_ms` / `cache_scope` | `std::optional<int64_t>` / `std::optional<std::string>` | `nullopt` | 列表类结果的缓存提示 |
 
 全部符号声明在 `include/mcp/Meta.hpp`。
@@ -275,7 +275,7 @@
 | `MCP_LOG` / `MCP_LOG_CTX` | 宏 | — | SDK 内部使用；级别名须与 `LogLevel` 成员一致 |
 | `SpanKind` | `enum class SpanKind : std::uint8_t { ServerRequest, TransportReceive, TransportSend }` | `ServerRequest` | span 类别 |
 | `SpanPhase` | `enum class SpanPhase : std::uint8_t { Begin, End }` | `Begin` | 成对事件的两个阶段 |
-| `SpanEvent` | `struct { SpanPhase phase; SpanKind kind; string name/method/request_id/traceparent/tracestate/baggage; bool failed; }` | `failed = false` | 追踪上下文来自 `RequestMeta` |
+| `SpanEvent` | `struct { SpanPhase phase; SpanKind kind; string name/method/request_id/traceparent/tracestate/baggage; bool failed; }` | `failed = false` | 追踪上下文来自合法 `RequestMeta` 或入站 HTTP 头，Begin/End 成对 |
 | `SpanHandler` | `using SpanHandler = std::function<void(const SpanEvent&)>` | — | 注入口在服务端/客户端选项，见对应参考页 |
 
 日志侧声明在 `include/mcp/Log.hpp`，span 侧在 `include/mcp/SpanHooks.hpp`。

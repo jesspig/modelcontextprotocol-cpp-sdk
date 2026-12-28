@@ -3,7 +3,7 @@ type: Concept
 title: OAuth 授权流程
 description: 客户端授权码 + PKCE（S256）、CIMD 客户端标识、private_key_jwt 客户端断言（ES256，aud 取 issuer）、RFC 8707 资源指示符与 audience 绑定、RFC 9207 授权响应 iss 校验与 token 响应「存在即校验」、发行者绑定、刷新合并与重入短路、吊销/提权、令牌缓存；服务端 Bearer 资源服务器（RFC 6750/9728，expectedResource audience 校验与 403 分流）。
 tags: [oauth, pkce, 安全, rfc8707, rfc9207, rfc7523, cimd, bearer, audience, private_key_jwt]
-timestamp: 2026-11-26T01:00:00+08:00
+timestamp: 2026-12-28T22:13:58+08:00
 resource: src/client/auth/OAuthClientProvider.cpp
 ---
 
@@ -12,6 +12,18 @@ resource: src/client/auth/OAuthClientProvider.cpp
 0.3.13 把发现与出站策略默认收紧（`require_iss_when_advertised`、`require_pkce_metadata` 为 `true`，`allow_legacy_metadata_fallback` 为 `false`，resource 逐字比较，origin/DNS/重定向/peer 全链路策略，DCR secret 单一入口）；T-21 的 `DiscoverWithPolicy` legacy fallback 补 OIDC discovery 候选属 A 类缺陷修复，默认语义不变。旧行为/新行为/调用方改法见在线文档 `/zh/migration/0.3.13` 与 `/en/migration/0.3.13`，逐条证据见 `.handoff/evidence/T-04/`、`T-05/`、`T-21/`。
 
 `OAuthClientProvider`（[OAuthClientProvider.cpp](../../src/client/auth/OAuthClientProvider.cpp)）——`GetAccessToken` 缓存命中路径**不持任何锁**；`GetAccessToken`、`Authenticate`、公开 `RefreshTokens` 三个入口共用一组 `refresh_mutex_` / `refresh_cv_` / `refresh_in_flight_` / `refresh_owner_` single-flight（通用 `RunSingleFlight`）：抢到标志的线程记录 owner 后释放锁执行实际工作（网络 I/O **不在锁内**），其余线程在条件变量上**有界等待**（30s），醒来后读最新令牌并按入口语义返回，不重复发请求；同线程重入（如 `token_update_handler` 回调里再调 `GetAccessToken`）直接读当前值而不等待，避免死锁；`SingleFlightGuard` 析构在正常与异常路径都清标志并 `notify_all`。`GetAccessToken` 刷新失败仍抛 `InternalError`，`Authenticate` / `RefreshTokens` 按 `RefreshOutcome` 区分 `invalid_grant` 与瞬时失败。metadata 与动态注册状态由 `state_mutex_`（`std::recursive_mutex`）保护，读取一律走快照；并发授权流由 `auth_flow_mutex_` 串行化，授权状态为局部变量。无 token_cache 时默认 `InMemoryTokenCache`。
+
+## DPoP 重放缓存与 WIF（T-21）
+
+`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后，超出容量时淘汰 `iat` 最旧条目，保证重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
+
+## 过期会话恢复与 scope step-up 挑战（T-22）
+
+`OAuthClientProvider::RecoverFromChallenge(status_code, www_authenticate)` 与 `OAuthFlowClient` 同名委派（A 类纯新增，返回 `OAuthRecoveryOutcome{action, access_token, scopes}`）把 401 / 403+`insufficient_scope` 挑战转成确定性单飞恢复：先校验状态码与头长上限（4096），含 `resource_metadata=` 时先 `EnsureMetadata()` 加载 AS 元数据再 `HandleAuthChallenge` 同步 PRM 端点（避免挑战元数据覆盖 `code_challenge_methods_supported` 导致授权流失败），挑战与 issuer/allowlist 不符即 `Rejected` 且不改令牌；普通 401 走 `RefreshTokensInternal`（`Refreshed`），`invalid_grant` 或缺失 refresh_token 时仅回落一次 `AuthenticateUncoalesced`（`Reauthorized`），瞬时失败为 `Failed`，不循环退避；`insufficient_scope` 挑战解析 `scope=` 仅补缺失 scope 后走授权流（`StepUp`），回调拒绝或元数据不可用时为 `Rejected` 且保留原令牌，允许后续重试。整个恢复复用 `refresh_mutex_/`refresh_cv_` 单飞，其他线程有界等待（30s）并通过 `last_recovery_action_` 与缓存读取最新令牌，无并发重复授权。证据见 `.handoff/evidence/T-22/`（`OAuthRecoveryTest.*` 6/6 绿、conformance client-modern 451/9 与 T-11 基线逐项一致，scope-step-up 24/24、scope-retry-limit 12/12；9 项失败仍属本机无 OpenSSL 的 ES256/DPoP 环境限制）。
+
+## Batteries-included 客户端入口（T-20）
+
+`OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、access/refresh token 与 client_secret，日志不泄漏明文凭据。
 
 ## 流程（`Authenticate()`）
 
@@ -25,7 +37,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 - **PKCE S256**：`GenerateCodeVerifier` 32 随机字节 → Base64url（OpenSSL `RAND_bytes`；无 OpenSSL 时 Win32 走 `BCryptGenRandom`，POSIX 直接采样 `random_device`，不再经 mt19937 中转）；`ComputeCodeChallenge` 经内置 SHA-256（[sha256.hpp](../../include/mcp/detail/sha256.hpp)，FIPS 180-4 独立实现，不依赖 OpenSSL）。`require_pkce_metadata` 默认 `true`：元数据缺失 `code_challenge_methods_supported` 或未列 `S256` 时在回调前拒绝，不省略 challenge、不退回无 challenge 流程；显式关闭该开关才恢复旧行为
 - **CSRF 校验**（RFC 6749 §10.12）：回调返回的 state 必须等于发送的 state
-- **授权响应 iss 校验**（RFC 9207 §2.4）：`require_iss_when_advertised` 默认 `true`；元数据广告 `authorization_response_iss_parameter_supported` 时，`iss` 缺失、空串或与 metadata issuer 不等均在 state 校验之后、`ExchangeCodeForToken` 之前拒绝；未广告时不强制，显式关闭开关仅用于兼容旧流程
+- **授权响应 iss 校验**（RFC 9207 §2.4 / SEP-2468）：`require_iss_when_advertised` 默认 `true`；元数据广告 `authorization_response_iss_parameter_supported` 时，`iss` 缺失、空串或与 metadata issuer 不等均在 state 校验之后、`ExchangeCodeForToken` 之前拒绝；未广告时不强制，显式关闭开关仅用于兼容旧流程。授权**错误响应**同样先校验 `iss`：`AuthorizationCodeResult::error` 可选字段承载回调错误码，非空时在 state 与 iss 校验之后拒绝并中止授权流（不进入换 token、日志不回显错误值）
 - `ValidateTokenIssuer`（token/refresh 响应）：**存在即校验**——带字符串 `iss` 且与 metadata issuer 不符即拒绝（Error）；带非字符串 `iss` 同样拒绝；**不带 `iss` 则放行**（Warning）。依据：MCP 规范的 Authorization Response Validation 四态表与 RFC 9207 §2.4 只对**授权响应**的 `iss` 施加义务，token 响应的 `iss` 并非必需（RFC 9207 §2.4 明示「clients MAY accept 授权响应不带 iss，由本地策略决定」）；原实现把授权响应的义务错加到 token 响应上，导致 provider 流在换 token 阶段恒失败
 
 ## 资源指示符与 audience 绑定（RFC 8707）
@@ -39,6 +51,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 - `DiscoverMetadata`：发现结果经 `ValidateMetadataEndpoints` 强制 https（见下节「端点策略」）；**发现失败默认失败关闭**——仅当显式开启 `allow_legacy_metadata_fallback` 才使用 `issuer = server_url`、`authorization_endpoint = server_url + "/authorize"`、`token_endpoint = server_url + "/token"`（`server_url` 为空仍失败），legacy 兜底路径不做 issuer 锚定校验；发现成功时先经 `IssuerBindingAllows` 校验——**锚定持久化到令牌缓存**（`ITokenCache::StoreBoundIssuer/GetBoundIssuer`，`FileTokenCache` 落 `<cache>.issuer` 旁挂文件，清除令牌不影响锚点），锚定 issuer 与本次发现不符即拒绝并保留已存令牌（防授权服务器迁移劫持，跨 provider 实例同样生效）；首次发现经 `EnforceIssuerBinding` 写入锚点。锚点读取失败关闭：拒绝符号链接/重解析点、非普通文件、越权权限（POSIX 属主 + group/other 位全空）、超 4096 字节、控制字符与短读；失败只返回「无锚点」，不清令牌也不删已有锚点
 - **端点策略**：metadata 的 authorization/token/revocation/registration 端点与动态注册 URL、挑战元数据 URL 一律要求 https（loopback 主机例外，`IsSecureEndpoint`），违规抛 `McpError(InvalidParams)`；`HandleAuthChallenge` 的挑战授权服务器须与 `server_url` **同源**（`IsSameOrigin`，scheme/host/端口归一化）或命中 `OAuthClientOptions::allowed_authorization_server_origins` 白名单，否则拒绝且不清令牌
 - `ScopeFilter`（`OAuthClientOptions::scope_filter`，空即原样发送）：返回值替换授权 URL（`StartAuthorizationFlow`）与 `client_credentials` 令牌请求中的 `scope`；刷新请求不带 `scope`（缺落盘值沿用旧值），提权（`StepUpAuthorization`）合并后同样经该钩子生效
+- **刷新令牌能力声明**（SEP-2207）：`OAuthClientOptions::request_offline_access`（`std::optional<bool>`，默认 `nullopt` 等价旧行为不追加）置 `true` 时，仅当 AS 元数据 `scopes_supported` 含 `offline_access` 才在授权 URL 追加该 scope（已存在则不重复）；同时 DCR 请求体 `grant_types` 声明 `["authorization_code","refresh_token"]`（`RegisterWithPolicy` 新增默认 `false` 的 `declare_refresh_token_grant` 参数，旧签名保持源码兼容）。请求或声明能力均不保证 AS 必签发 refresh_token
 - `expectedResource` 比对：客户端 `VerifyResourceMatch` 现在要求元数据 `resource` 与配置资源标识逐字相等（缺失/空放行），不再做归一化或 scheme+host 前缀放行；服务端 audience 门（`validate_token_resource && expected_resource 非空`）沿用既有归一化比较，要求令牌 `resource` 非空且归一化后相等（[StreamableHttpServerTransport.cpp](../../src/http/StreamableHttpServerTransport.cpp)，DPoP 路径同门在 505 行），失配 401 `invalid_token`；方向不对称（服务端缺 audience 拒绝，客户端缺字段放行）
 - 客户端认证方法（发送侧）：`none`、`client_secret_post`（`client_secret` 随表单）与 `private_key_jwt`——`UsesClientAssertion()` 要求 `OAuthClientOptions::private_key_pem` 非空**且**已发现元数据的 `token_endpoint_auth_methods_supported`（新字段，`ParseMetadataJson` 提取、`HandleAuthChallenge` 回填上限 128）含 `private_key_jwt`；命中时 `ApplyClientAuthentication` 向 `client_credentials`、授权码交换、`refresh_token` 三个令牌请求追加 `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` 与 ES256 签名的 `client_assertion`，且不再发送 `client_secret`（`AuthenticateClientCredentials` 的 `client_secret` 必填校验同步放宽，见 [OAuthClientProvider.cpp](../../src/client/auth/OAuthClientProvider.cpp)）。断言由 `CreateClientAssertion` 构造：头 `{alg:ES256,typ:JWT}`，载荷 `{iss,sub,aud,jti,iat,exp}`（`iss`/`sub` = `client_id`，**`aud` = metadata `issuer`，缺失时才回退 `token_endpoint`**——RFC 7523 §3 第 3 条规定 `aud` 的确切字符串由 AS 与 JWT 颁发方带外约定、token endpoint URL 仅为 MAY 选项，官方 conformance referee 以 issuer identifier 为约定值；`exp = iat+60`，`jti` 取 `ext::dpop::GenerateNonce(16)`，`iat` 走可注入钩子 `client_assertion_clock_seconds`、缺省取 `ext::dpop::NowSeconds()`），载荷经 `JsonValue` 构造（键有序、转义可靠），签名复用 `mcp::ext::dpop::detail::SignEs256JwtWithPem`（PEM 私钥解析 → P-256 校验 → ES256 签名，见 [DPoP.hpp](../../include/mcp/ext/DPoP.hpp)）。`signing_algorithm` 非 `ES256`、`client_id`/`audience`/`private_key_pem` 缺失、PEM 不可解析或非 P-256 一律抛 `McpError(InvalidParams)`；无 OpenSSL 时签名抛 `InternalError`（与 DPoP 同语义，详见 [/concepts/dpop.md](/concepts/dpop.md)）。`jwt-bearer`（授权方断言）仍不支持，`token_endpoint_auth_method` 仍仅信息采纳不构造断言
 - `VerifyResourceMatch` 改为逐字精确比较：元数据 `resource` 字段缺失/空放行，存在时必须与配置资源标识（`OAuthClientOptions::resource`，未设则 `server_url`）**完全相等**；scheme+host 前缀、子串、通配符、尾斜杠与 fragment 差异一概拒绝并抛 `McpError(InternalError)`；`OAuthMetadata::Discover` 同样要求 PRM `resource` 逐字匹配，否则不采用该 PRM 路径
@@ -59,7 +72,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 - `GetAccessToken`：`WillExpireSoon()`（默认 margin 60s）且有 `refresh_token` 时触发自动刷新；无 `refresh_token` 时直接返回缓存 access_token 不报错；刷新失败抛 `McpError(InternalError, "OAuth token refresh failed")`（并发调用经单一 single-flight 合并为一次请求，等待者有界返回并读最新令牌）
 - `Revoke`：RFC 7009 best-effort，本地缓存无论 HTTP 结果都清空
 - `StepUpAuthorization`（SEP-2350）：合并 scopes → Revoke → 重新授权
-- T11 遗留（见 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)）：`StepUpAuthorization` 空元数据路径存在解引用风险待加固
+- `StepUpAuthorization` 空元数据路径为失败关闭，已由 `OAuthTest.MissingMetadataFailsWithoutCrash` 守护，无空解引用（原 T11 遗留风险解除）
 
 ## 服务端 Bearer 资源服务器（RFC 6750/9728）
 

@@ -6,6 +6,9 @@
 #include <mcp/Capabilities.hpp>
 #include <mcp/McpTypes.hpp>
 #include <mcp/SpanHooks.hpp>
+#include <mcp/ext/EventsServer.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
+#include <mcp/ext/Middleware.hpp>
 #include <mcp/ext/ServerCard.hpp>
 
 #include <mcp/server/McpTaskStore.hpp>
@@ -95,6 +98,9 @@ struct MCP_API ServerOptions {
     };
     std::optional<FileInputConfig> file_input_config;
     bool enable_triggers_events{false};
+    std::optional<ext::events::EventsOptions> events_options;
+    std::shared_ptr<ext::MiddlewareChain> middleware_chain;
+    std::shared_ptr<ext::ExtensionRegistry> extension_registry;
 
     [[deprecated("set enable_tasks_extension=true explicitly")]] bool TasksImplicitlyEnabled() const {
         return enable_tasks_extension || task_store != nullptr;

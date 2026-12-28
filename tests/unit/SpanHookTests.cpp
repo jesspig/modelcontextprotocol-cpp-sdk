@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace mcp;
@@ -43,7 +44,7 @@ struct SessionPair {
 };
 
 struct SpanRecorder {
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::vector<SpanEvent> events;
 
     SpanHandler Handler() {
@@ -53,7 +54,7 @@ struct SpanRecorder {
         };
     }
 
-    std::optional<SpanEvent> Find(SpanKind kind, SpanPhase phase) {
+    std::optional<SpanEvent> Find(SpanKind kind, SpanPhase phase) const {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& event : events) {
             if (event.kind == kind && event.phase == phase) return event;
@@ -61,7 +62,7 @@ struct SpanRecorder {
         return std::nullopt;
     }
 
-    std::size_t Count(SpanKind kind, SpanPhase phase) {
+    std::size_t Count(SpanKind kind, SpanPhase phase) const {
         std::lock_guard<std::mutex> lock(mutex);
         std::size_t total = 0;
         for (const auto& event : events) {
@@ -90,6 +91,26 @@ JsonValue CallServer(const SessionPair& sp, const RequestMeta& meta) {
         JsonValue(JsonValue::object_tag), meta, std::chrono::milliseconds(2000));
     EXPECT_EQ(future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
     return future.get();
+}
+
+bool WaitForSpanPairing(const SpanRecorder& client, const SpanRecorder& server) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (std::chrono::steady_clock::now() < deadline) {
+        bool paired = true;
+        for (auto kind : {SpanKind::ServerRequest, SpanKind::TransportReceive,
+                 SpanKind::TransportSend}) {
+            if (server.Count(kind, SpanPhase::Begin) !=
+                    server.Count(kind, SpanPhase::End) ||
+                client.Count(kind, SpanPhase::Begin) !=
+                    client.Count(kind, SpanPhase::End)) {
+                paired = false;
+                break;
+            }
+        }
+        if (paired) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
 }
 
 } // namespace
@@ -234,5 +255,69 @@ TEST(SpanHookTest, RejectedRequestEndPairsWithTraceContext) {
         EXPECT_EQ(end->traceparent, *meta.traceparent);
         EXPECT_EQ(end->tracestate, *meta.tracestate);
         EXPECT_EQ(end->baggage, *meta.baggage);
+    });
+}
+
+TEST(SpanHookTest, InvalidTraceContextIsIgnoredWithoutBreakingRequest) {
+    MCP_RUN_WITH_TIMEOUT([&] {
+        SpanRecorder recorder;
+        SessionPair sp;
+        sp.server->SetSpanHandler(recorder.Handler());
+        RegisterEchoHandler(sp.server, methods::kCallTool);
+
+        auto meta = ModernMeta();
+        meta.traceparent = "00-abc-def-01";
+        meta.tracestate = "UPPER=value";
+        meta.baggage = "no-equals";
+        auto result = CallServer(sp, meta);
+        EXPECT_FALSE(result.Contains("code"));
+
+        auto begin = recorder.Find(SpanKind::ServerRequest, SpanPhase::Begin);
+        ASSERT_TRUE(begin.has_value());
+        EXPECT_TRUE(begin->traceparent.empty());
+        EXPECT_TRUE(begin->tracestate.empty());
+        EXPECT_TRUE(begin->baggage.empty());
+        auto end = recorder.Find(SpanKind::ServerRequest, SpanPhase::End);
+        ASSERT_TRUE(end.has_value());
+        EXPECT_EQ(end->request_id, begin->request_id);
+        EXPECT_TRUE(end->traceparent.empty());
+        EXPECT_TRUE(end->tracestate.empty());
+        EXPECT_TRUE(end->baggage.empty());
+    });
+}
+
+TEST(SpanHookTest, ValidTraceContextPairsOnClientAndServer) {
+    MCP_RUN_WITH_TIMEOUT([&] {
+        SpanRecorder client_recorder;
+        SpanRecorder server_recorder;
+        SessionPair sp;
+        sp.client->SetSpanHandler(client_recorder.Handler());
+        sp.server->SetSpanHandler(server_recorder.Handler());
+        RegisterEchoHandler(sp.server, methods::kCallTool);
+
+        auto meta = ModernMeta();
+        meta.traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        meta.tracestate = "vendor=value";
+        meta.baggage = "userId=42";
+        auto result = CallServer(sp, meta);
+        EXPECT_FALSE(result.Contains("code"));
+        EXPECT_TRUE(WaitForSpanPairing(client_recorder, server_recorder));
+
+        for (auto kind : {SpanKind::ServerRequest, SpanKind::TransportReceive,
+                 SpanKind::TransportSend}) {
+            EXPECT_EQ(server_recorder.Count(kind, SpanPhase::Begin),
+                      server_recorder.Count(kind, SpanPhase::End)) << static_cast<int>(kind);
+            EXPECT_EQ(client_recorder.Count(kind, SpanPhase::Begin),
+                      client_recorder.Count(kind, SpanPhase::End)) << static_cast<int>(kind);
+        }
+        auto begin = server_recorder.Find(SpanKind::ServerRequest, SpanPhase::Begin);
+        ASSERT_TRUE(begin.has_value());
+        EXPECT_EQ(begin->traceparent, *meta.traceparent);
+        EXPECT_EQ(begin->tracestate, *meta.tracestate);
+        EXPECT_EQ(begin->baggage, *meta.baggage);
+        auto end = server_recorder.Find(SpanKind::ServerRequest, SpanPhase::End);
+        ASSERT_TRUE(end.has_value());
+        EXPECT_EQ(end->traceparent, *meta.traceparent);
+        EXPECT_GT(client_recorder.Count(SpanKind::TransportSend, SpanPhase::Begin), std::size_t{0});
     });
 }

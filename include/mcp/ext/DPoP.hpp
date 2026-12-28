@@ -46,12 +46,14 @@ struct DPoPVerifyOptions {
 
 class JtiReplayCache {
 public:
-    explicit JtiReplayCache(int64_t window_seconds = 300);
+    explicit JtiReplayCache(int64_t window_seconds = 300, std::size_t max_entries = 10000);
     [[nodiscard]] bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds);
+    [[nodiscard]] std::size_t Size() const;
     void Clear();
 private:
     int64_t window_seconds_;
-    std::mutex mutex_;
+    std::size_t max_entries_;
+    mutable std::mutex mutex_;
     std::unordered_map<std::string, int64_t> seen_;
 };
 

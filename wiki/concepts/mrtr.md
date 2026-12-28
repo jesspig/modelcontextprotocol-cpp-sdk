@@ -17,7 +17,7 @@ resource: include/mcp/McpTypes.hpp
 - `inputRequests` 的线上结构为「服务端键 → `{method, params}`」，序列化与反序列化均逐项校验 `method` 为非空字符串、`params` 为对象，畸形项直接抛 `InvalidParams`（[McpTypesResults.cpp](../../src/core/McpTypesResults.cpp)）
 - `inputResponses` 的值是**裸结果**：elicitation 为 `{action, content}`、sampling 为 `{role, content, model, stopReason}`、roots 为 `{roots}`，均不带 `resultType`/`meta` 信封（`MakeInputResponseFromElicitResult`/`MakeInputResponseFromCreateMessageResult`/`MakeInputResponseFromListRootsResult`，[McpTypesParams.cpp](../../src/core/McpTypesParams.cpp)）
 - `ElicitResultTyped<T>` 模板：`action` 默认 `"cancel"`，`is_accepted()` 判 `"accept"`
-- `ElicitRequestParams` 双模式：`mode` 默认 `"form"`（wire 不写新字段，向后兼容）；`mode=="url"`（SEP-1034）携带 `url`，legacy 另带 `elicitationId`，modern 由 MRTR 完成往返、客户端不再要求 `elicitationId`；`ElicitResult` wire 键 `action` + `content`（原 `values` 已修正，对齐规范与官方服务器）
+- `ElicitRequestParams` 双模式：`mode` 默认 `"form"`（wire 不写新字段，向后兼容）；`mode=="url"`（SEP-1034）携带 `url`，legacy 另带 `elicitationId`，modern 由 MRTR 完成往返、客户端不再要求 `elicitationId`；`ElicitResult` wire 键 `action` + `content`（原 `values` 已修正，对齐规范与官方服务器）；`SerializeElicitResult`/`DeserializeElicitResult` 双向限制 `content` 中每个多选数组至多 1000 项，超限抛 `InvalidParams` 且不回显选项值
 
 ## 客户端（[/classes/mcp-client.md](../classes/mcp-client.md)）
 
@@ -33,7 +33,7 @@ resource: include/mcp/McpTypes.hpp
 - `ElicitUrl(url, message, timeout=600s, session_id={})`：会话解析同 `Elicit`；modern 时代直接抛 `ElicitationInputRequired`（`inputRequests["elicitation"]` + 可选 `requestState`），由 MRTR 往返完成并忽略 `timeout`；legacy 时代为 URL 模式 elicitation——自增 `elicitationId`，**先注册 `pending_url_elicitations_` 再发 `mode="url"` 请求**（complete 通知可能先于注册到达，旧顺序下会静默丢弃、promise 永不完成）；`SendRequest` 抛异常时清理条目并 rethrow；随后挂起等待客户端 `notifications/elicitation/complete` 唤醒，以客户端返回的 action 完成；两条超时消息区分 `(no response)`（请求无应答）与 `(no complete notification)`（响应已到但 complete 未到）；未知 `elicitationId` 的 complete 通知丢弃并记 Warning。客户端经 `SetUrlElicitationHandler` 消费（legacy SDK 自动回 complete 通知）
 - `ServerOptions::InputRequiredConfig`：`max_rounds{10}`、`round_timeout{600s}`（无额外兼容垫片字段）
 - **`CallToolResult::input_required`**（`std::optional<InputRequiredResult>`）：工具 handler 返回内嵌 MRTR 结果时，wire 写 `resultType: "input_required"` + `inputRequests` + `requestState`（[McpTypesResults.cpp](../../src/core/McpTypesResults.cpp)——该分支独有，普通结果仍写自身 `resultType`）
-- **requestState HMAC 签发/校验**（[RequestState.hpp](../../include/mcp/server/RequestState.hpp)）：`ServerOptions::request_state_key` 配置后，`HandleCallTool` 对 `input_required` 结果自动 mint——payload（bare JSON，可空）注入 `iat` 经 `MintRequestState` 签名（`base64url(payload).hex(HMAC-SHA256)`）；下一轮请求携带的 requestState 在 handler 运行前经 `McpSessionHandler::SetRequestStateVerifier` 校验，失败回 `InvalidParams` + `data.reason="invalid_request_state"`；`request_state_ttl`（默认 0 不校验过期）超期拒绝；显式 `request_state_verifier` 优先于内置 HMAC 校验器
+- **requestState HMAC 签发/校验**（[RequestState.hpp](../../include/mcp/server/RequestState.hpp)）：`ServerOptions::request_state_key` 配置后，`HandleCallTool` 对 `input_required` 结果自动 mint——payload（bare JSON，可空）注入 `iat` 经 `MintRequestState` 签名（`base64url(payload).hex(HMAC-SHA256)`）；下一轮请求携带的 requestState 在 handler 运行前经 `McpSessionHandler::SetRequestStateVerifier` 校验，失败回 `InvalidParams` + `data.reason="invalid_request_state"`；`request_state_ttl`（默认 0 不校验过期）超期拒绝，且 `iat` 超前超过 60s 容忍窗口亦拒绝；非字符串 `requestState` 一律拒绝（不再静默忽略）；`tasks/update` 携带 `inputResponses` 时按密封 payload 中 `taskId`/`task_id` 与目标任务绑定，错投回 `InvalidParams` + `data.reason="request_state_task_mismatch"`；显式 `request_state_verifier` 优先于内置 HMAC 校验器
 
 ## 相关页面
 

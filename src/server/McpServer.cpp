@@ -8,6 +8,9 @@
 #include <mcp/Transport.hpp>
 #include <mcp/Log.hpp>
 #include <mcp/ext/Apps.hpp>
+#include <mcp/ext/EventsServer.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
+#include <mcp/ext/Middleware.hpp>
 #include <mcp/ext/ServerCard.hpp>
 #include <detail/JsonFields.hpp>
 #include <detail/JsonSchemaValidator.hpp>
@@ -74,6 +77,7 @@ namespace {
     constexpr std::chrono::seconds kNoWait(0);
 
     constexpr int64_t kMinCacheTtlMs = 0;
+    constexpr int64_t kMaxCacheTtlMs = 24 * 60 * 60 * 1000;
     constexpr std::string_view kModernDefaultCacheScope = "private";
     constexpr std::string_view kPublicCacheScope = "public";
 
@@ -98,6 +102,9 @@ namespace {
             append("missing ttlMs");
         } else if (*hint.ttl_ms < kMinCacheTtlMs) {
             append("ttlMs must be >= 0, got " + std::to_string(*hint.ttl_ms));
+        } else if (*hint.ttl_ms > kMaxCacheTtlMs) {
+            append("ttlMs must be <= " + std::to_string(kMaxCacheTtlMs) +
+                ", got " + std::to_string(*hint.ttl_ms));
         }
         if (!hint.cache_scope) {
             append("missing cacheScope");
@@ -389,6 +396,16 @@ namespace {
         if (stored && ClientDeclaresTasksExtension(*stored)) return true;
         if (per_request && ClientDeclaresTasksExtension(*per_request)) return true;
         return false;
+    }
+
+    bool TasksExtensionDeclaredForRequest(
+        const std::shared_ptr<const ClientCapabilities>& stored,
+        const std::optional<ClientCapabilities>& per_request,
+        bool stateless)
+    {
+        if (stateless && per_request.has_value())
+            return ClientDeclaresTasksExtension(*per_request);
+        return TasksExtensionDeclared(stored, per_request);
     }
 
     bool SamplingDeclared(
@@ -1456,10 +1473,32 @@ McpServer::McpServer(
     SetEtagCacheEnabled(options_.enable_etag_cache);
     auto codec = MakeWireCodec(
         options_.protocol_version.value_or(std::string(kLatestProtocolVersion)));
+    std::shared_ptr<FilterPipeline> incoming = options_.incoming_filters;
+    if (options_.middleware_chain) {
+        auto combined = std::make_shared<FilterPipeline>();
+        if (incoming) {
+            auto legacy = incoming;
+            combined->AddFilter(std::make_shared<MessageFilterFuncAdapter>(
+                [legacy](const JsonRpcMessage& msg, MessageFilterNext next) {
+                    legacy->Execute(msg, std::move(next));
+                }));
+        }
+        combined->AddFilter(ext::MakeMiddlewareFilter(options_.middleware_chain,
+            [this](const JsonRpcMessage& message, const McpError& error) {
+                if (const auto* req = AsRequest(message)) {
+                    handler_->SendErrorResponse(req->id, error.Code(),
+                        error.what(), std::nullopt, req->session_id);
+                }
+            }));
+        incoming = std::move(combined);
+    }
     handler_ = std::make_shared<McpSessionHandler>(
         transport_, std::move(codec),
-        options_.incoming_filters,
+        std::move(incoming),
         options_.outgoing_filters);
+    if (options_.events_options && options_.events_options->enabled) {
+        events_server_ = std::make_shared<ext::events::EventsServer>(*options_.events_options);
+    }
     handler_->SetServerInfo(ResolveServerInfo());
 
     is_stateless_ = transport_->IsStateless();
@@ -2211,6 +2250,7 @@ void McpServer::WireHandlers() {
     WirePromptHandlers();
     WireCoreHandlers();
     WireExtensionHandlers();
+    WireEventsHandlers();
     WireTaskHandlers();
     WireSkillHandlers();
     WireSubscriptionHandlers();
@@ -2391,6 +2431,11 @@ void McpServer::WireExtensionHandlers() {
     handler_->SetRequestHandler(methods::kListExtensions,
         [this](const JsonRpcRequest& req, std::promise<JsonValue> p) {
             if (!RequireInitialized(IsSessionInitialized(req.session_id), handler_->IsJuly2026OrLater(req.session_id), p)) return;
+            if (options_.extension_registry) {
+                p.set_value(options_.extension_registry->HandleExtensionsList(
+                    req, GetNegotiatedProtocolVersion(req.session_id)));
+                return;
+            }
             std::shared_lock<std::shared_mutex> registry_lock(registry_mutex_);
             JsonValue j(JsonValue::object_tag);
             JsonValue ext_list(JsonValue::array_tag);
@@ -2407,6 +2452,69 @@ void McpServer::WireExtensionHandlers() {
         });
 }
 
+void McpServer::WireEventsHandlers() {
+    if (!events_server_) return;
+    auto dispatch = [this](const JsonRpcRequest& req, std::promise<JsonValue> p) {
+        try {
+            const std::string principal =
+                AuthenticatedPrincipalFor(req).value_or(default_principal_);
+            const std::string version = GetNegotiatedProtocolVersion(req.session_id);
+            if (req.method == ext::events::kEventsStream) {
+                CancelToken cancel;
+                auto flag = handler_->GetIncomingCancellationFlag(req.id, req.session_id);
+                if (flag) {
+                    (void)cancel.AddCancelHandler([flag](std::string_view) {
+                        flag->store(true);
+                    });
+                }
+                ext::events::EventsStreamCallbacks callbacks{
+                    [this, req](const JsonValue& notification) {
+                        JsonRpcNotification notif;
+                        if (const auto* method = notification.Find("method")) {
+                            if (method->IsString()) notif.method = method->GetString();
+                        }
+                        if (const auto* params = notification.Find("params")) {
+                            notif.params = *params;
+                        }
+                        notif.session_id = req.session_id;
+                        handler_->SendMessage(JsonRpcMessage{std::move(notif)});
+                        return true;
+                    }};
+                p.set_value(events_server_->StartStream(
+                    req, principal, std::move(callbacks), cancel, version));
+                return;
+            }
+            p.set_value(events_server_->HandleRequest(req, principal, version));
+        } catch (...) {
+            p.set_exception(std::current_exception());
+        }
+    };
+    for (const auto& method : events_server_->SupportedMethods()) {
+        handler_->SetRequestHandler(method, dispatch);
+    }
+}
+
+void McpServer::RegisterEventType(ext::events::EventTypeDescriptor descriptor) {
+    if (!events_server_) {
+        throw McpError(McpErrorCode::HandlerError, "events extension is not enabled");
+    }
+    events_server_->RegisterEventType(std::move(descriptor));
+    SendListChangedNotification(ext::events::kNotificationListChanged);
+}
+
+std::string McpServer::EmitEvent(
+    std::string_view name, JsonValue data,
+    std::optional<std::string_view> event_id) {
+    if (!events_server_) {
+        throw McpError(McpErrorCode::HandlerError, "events extension is not enabled");
+    }
+    return events_server_->Emit(name, std::move(data), event_id);
+}
+
+std::shared_ptr<ext::events::EventsServer> McpServer::GetEventsServer() const {
+    return events_server_;
+}
+
 void McpServer::WireTaskHandlers() {
     auto& store = options_.task_store;
     if (store) {
@@ -2420,8 +2528,9 @@ void McpServer::WireTaskHandlers() {
                 }
                 const bool modern =
                     IsModernProtocolVersion(handler_->NegotiatedProtocolVersion(req.session_id));
-                if (modern && !TasksExtensionDeclared(GetClientCapabilities(req.session_id),
-                        handler_->ExtractIncomingMeta(req).client_capabilities)) {
+                if (modern && !TasksExtensionDeclaredForRequest(GetClientCapabilities(req.session_id),
+                        handler_->ExtractIncomingMeta(req).client_capabilities,
+                        req.session_id.empty())) {
                     p.set_exception(std::make_exception_ptr(MissingTasksExtensionError()));
                     return;
                 }
@@ -2463,8 +2572,9 @@ void McpServer::WireTaskHandlers() {
                 }
                 const bool modern =
                     IsModernProtocolVersion(handler_->NegotiatedProtocolVersion(req.session_id));
-                if (modern && !TasksExtensionDeclared(GetClientCapabilities(req.session_id),
-                        handler_->ExtractIncomingMeta(req).client_capabilities)) {
+                if (modern && !TasksExtensionDeclaredForRequest(GetClientCapabilities(req.session_id),
+                        handler_->ExtractIncomingMeta(req).client_capabilities,
+                        req.session_id.empty())) {
                     p.set_exception(std::make_exception_ptr(MissingTasksExtensionError()));
                     return;
                 }
@@ -2496,6 +2606,37 @@ void McpServer::WireTaskHandlers() {
                             McpError(McpErrorCode::InvalidParams,
                                      "tasks/update must not carry both result and inputResponses")));
                         return;
+                    }
+                    if (options_.request_state_key && req.params) {
+                        auto* rs = req.params->Find(detail::kRequestState);
+                        if (rs && rs->IsString()) {
+                            JsonValue payload(JsonValue::object_tag);
+                            if (!detail::VerifyRequestState(
+                                    *options_.request_state_key, rs->GetString(), payload)) {
+                                p.set_exception(std::make_exception_ptr(
+                                    McpError(McpErrorCode::InvalidParams,
+                                        "invalid requestState",
+                                        [&]() {
+                                            JsonValue d(JsonValue::object_tag);
+                                            d[detail::kReason] =
+                                                JsonValue("invalid_request_state");
+                                            return d;
+                                        }())));
+                                return;
+                            }
+                            const JsonValue* bound = payload.Find("taskId");
+                            if (!bound) bound = payload.Find("task_id");
+                            if (bound && (!bound->IsString() ||
+                                    bound->GetString() != params.task_id)) {
+                                JsonValue d(JsonValue::object_tag);
+                                d[detail::kReason] = JsonValue("request_state_task_mismatch");
+                                p.set_exception(std::make_exception_ptr(
+                                    McpError(McpErrorCode::InvalidParams,
+                                        "requestState bound to a different task",
+                                        std::move(d))));
+                                return;
+                            }
+                        }
                     }
                     auto existing = store->GetTask(params.task_id);
                     if (!existing || !IsTaskOwnedBySession(*existing, TaskOwnerFor(req)) || !TaskScopeAllows(*existing, req)) {
@@ -2718,8 +2859,9 @@ void McpServer::WireTaskHandlers() {
                 }
                 const bool modern =
                     IsModernProtocolVersion(handler_->NegotiatedProtocolVersion(req.session_id));
-                if (modern && !TasksExtensionDeclared(GetClientCapabilities(req.session_id),
-                        handler_->ExtractIncomingMeta(req).client_capabilities)) {
+                if (modern && !TasksExtensionDeclaredForRequest(GetClientCapabilities(req.session_id),
+                        handler_->ExtractIncomingMeta(req).client_capabilities,
+                        req.session_id.empty())) {
                     p.set_exception(std::make_exception_ptr(MissingTasksExtensionError()));
                     return;
                 }
@@ -2854,8 +2996,9 @@ void McpServer::WireTaskHandlers() {
                                  "tasks/delete is only available in 2026 and later protocol versions")));
                     return;
                 }
-                if (!TasksExtensionDeclared(GetClientCapabilities(req.session_id),
-                        handler_->ExtractIncomingMeta(req).client_capabilities)) {
+                if (!TasksExtensionDeclaredForRequest(GetClientCapabilities(req.session_id),
+                        handler_->ExtractIncomingMeta(req).client_capabilities,
+                        req.session_id.empty())) {
                     p.set_exception(std::make_exception_ptr(MissingTasksExtensionError()));
                     return;
                 }
@@ -2959,6 +3102,23 @@ void McpServer::DeriveCapabilities() {
         skills_settings.directory_read = skills_directory_read_;
         (*capabilities_.extensions)[std::string(kSkillsExtensionId)] =
             SerializeSkillsExtensionSettings(skills_settings);
+    }
+    if (events_server_) {
+        if (auto settings = events_server_->CapabilitySettings()) {
+            if (!capabilities_.extensions)
+                capabilities_.extensions = std::map<std::string, JsonValue>{};
+            (*capabilities_.extensions)[std::string(ext::events::kExtensionId)] = *settings;
+        }
+    }
+    if (options_.extension_registry) {
+        if (!capabilities_.extensions)
+            capabilities_.extensions = std::map<std::string, JsonValue>{};
+        JsonValue settings = options_.extension_registry->BuildCapabilitySettings();
+        if (settings.IsObject()) {
+            for (const auto& [key, val] : settings.GetObject()) {
+                (*capabilities_.extensions)[key] = val;
+            }
+        }
     }
 }
 
@@ -3199,7 +3359,8 @@ void McpServer::HandleCallTool(
         per_request_caps = ctx.Params().meta->client_capabilities;
     }
     const bool tasks_declared = !modern_era
-        || TasksExtensionDeclared(GetClientCapabilities(req.session_id), per_request_caps);
+        || TasksExtensionDeclaredForRequest(GetClientCapabilities(req.session_id),
+            per_request_caps, req.session_id.empty());
 
     if (task_declared && options_.task_store && !tasks_declared
         && tool_def.execution->task_support == TaskSupport::Required) {

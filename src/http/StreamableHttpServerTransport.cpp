@@ -1,4 +1,5 @@
 #include <mcp/detail/StringUtils.hpp>
+#include <mcp/detail/sha256.hpp>
 #include <mcp/transport/StreamableHttpServerTransport.hpp>
 #include <mcp/transport/detail/Limits.hpp>
 #include <mcp/ErrorCodes.hpp>
@@ -15,6 +16,7 @@
 #include <detail/JsonFields.hpp>
 
 #include "McpParamHeaders.hpp"
+#include <mcp/detail/TraceContext.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1411,6 +1413,35 @@ void StreamableHttpServerTransport::HandlePost(
         resp.headers["mcp-name"] = mcp_name.value();
     }
 
+    const auto trace_header = [&](std::string_view name,
+                                  bool (*valid)(std::string_view))
+        -> std::optional<std::string> {
+        auto value = GetMcpHeader(req, name);
+        if (!value || !valid(*value)) return std::nullopt;
+        resp.headers[std::string(name)] = *value;
+        return value;
+    };
+    const auto traceparent = trace_header("traceparent", detail::IsValidTraceparent);
+    const auto tracestate = trace_header("tracestate", detail::IsValidTracestate);
+    const auto baggage = trace_header("baggage", detail::IsValidBaggage);
+    const auto inject_trace_meta = [&](JsonValue& meta) {
+        if (traceparent && !meta.Contains(detail::kTraceparent))
+            meta[detail::kTraceparent] = JsonValue(*traceparent);
+        if (tracestate && !meta.Contains(detail::kTracestate))
+            meta[detail::kTracestate] = JsonValue(*tracestate);
+        if (baggage && !meta.Contains(detail::kBaggage))
+            meta[detail::kBaggage] = JsonValue(*baggage);
+    };
+    if (traceparent || tracestate || baggage) {
+        if (auto* req_ptr = std::get_if<JsonRpcRequest>(&msg)) {
+            if (!req_ptr->meta) req_ptr->meta = JsonValue(JsonValue::object_tag);
+            inject_trace_meta(*req_ptr->meta);
+        } else if (auto* notif = std::get_if<JsonRpcNotification>(&msg)) {
+            if (!notif->meta) notif->meta = JsonValue(JsonValue::object_tag);
+            inject_trace_meta(*notif->meta);
+        }
+    }
+
     if (auto* req_ptr = std::get_if<JsonRpcRequest>(&msg)) {
         JsonValue::Object meta_headers_obj;
         for (const auto& [key, val] : req.headers) {
@@ -1571,9 +1602,23 @@ void StreamableHttpServerTransport::HandlePost(
         }
         if (IsEtagCacheEnabled()) {
             if (auto etag = ResultEtagValue(response)) {
-                resp.headers["etag"] = *etag;
+                bool is_private = true;
+                if (const auto* r = std::get_if<JsonRpcResponse>(&response)) {
+                    if (auto* scope = r->result.Find(detail::kCacheScope);
+                        scope && scope->IsString()) {
+                        is_private = scope->GetString() != "public";
+                    }
+                }
+                std::string strong_etag = "\"" + *etag;
+                if (is_private && !pending_owner.empty()) {
+                    strong_etag += "-" + detail::Sha256::Hash(pending_owner).substr(0, 16);
+                }
+                strong_etag += "\"";
+                resp.headers["etag"] = strong_etag;
+                resp.headers["cache-control"] =
+                    is_private ? "private, no-cache" : "public, no-cache";
                 if (auto inm = GetMcpHeader(req, "if-none-match")) {
-                    if (NormalizeEtagValue(*inm) == NormalizeEtagValue(*etag)) {
+                    if (NormalizeEtagValue(*inm) == NormalizeEtagValue(strong_etag)) {
                         resp.status_code = 304;
                         resp.status_text = "Not Modified";
                         resp.body.clear();
@@ -1589,7 +1634,8 @@ void StreamableHttpServerTransport::HandlePost(
         resp.sse_close_after_write = !hold_listen;
         if (hold_listen) resp.sse_client_tag = std::move(listen_tag);
         resp.headers["content-type"] = "text/event-stream";
-        resp.headers["cache-control"] = "no-cache";
+        if (!resp.headers.count("cache-control"))
+            resp.headers["cache-control"] = "no-cache";
         resp.headers["x-accel-buffering"] = "no";
         resp.body.clear();
         for (auto& hold_frame : hold_frames) resp.body += hold_frame;

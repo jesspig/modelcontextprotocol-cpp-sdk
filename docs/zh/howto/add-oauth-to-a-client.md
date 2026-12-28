@@ -21,7 +21,7 @@ OAuth、PKCE、DPoP 全在 HTTP 传输层，双时代（legacy / modern）行为
 
 两条主流：
 
-- **授权码 + PKCE**：填 `authorization_redirect_handler`（拿到授权 URL 后你自己去开浏览器）与 `authorization_code_callback`（把回调里拿到的 `code`/`state` 交回来），然后调 `Authenticate()`。
+- **授权码 + PKCE**：填 `authorization_redirect_handler`（拿到授权 URL 后你自己去开浏览器）与 `authorization_code_callback`（把回调里拿到的 `code`/`state`，以及可选的 `iss`/`error` 交回来），然后调 `Authenticate()`；`error` 非空时在 `state`/`iss` 校验后拒绝，不进入令牌交换。需要刷新令牌且 AS 广告 `offline_access` 时，把 `request_offline_access` 置 `true`（DCR 同时声明 `refresh_token` grant）。
 - **客户端凭据**：无浏览器场景，直接 `AuthenticateClientCredentials()`；`application_type` 写 `"confidential"`，并可给出 `client_secret`。
 
 <<< @/snippets/add-oauth-to-a-client.cpp#client-credentials
