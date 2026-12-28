@@ -211,3 +211,197 @@ jobs:
                   --expected-failures "${BASELINE}" \
                   --verbose
           fi
+
+
+  extensions:
+
+    name: conformance extensions (zero baseline)
+
+    runs-on: ubuntu-24.04
+
+    steps:
+
+      - uses: actions/checkout@v5
+
+        with:
+
+          submodules: true
+
+
+
+      - uses: actions/setup-node@v6
+
+        with:
+
+          node-version: 22
+
+
+
+      - name: Install OpenSSL
+
+        run: |
+
+          sudo apt-get update
+
+          sudo apt-get install -y libssl-dev
+
+
+
+      - name: Configure and build fixtures
+
+        run: |
+
+          cmake --preset debug -DMCP_BUILD_CONFORMANCE=ON -DMCP_BUILD_EXAMPLES=ON
+
+          cmake --build --preset debug --target conformance-server conformance-client
+
+
+
+      - name: Install conformance referee
+
+        run: npm install -g "$CONFORMANCE_PACKAGE"
+
+
+
+      - name: Run server extensions leg
+
+        shell: bash
+
+        run: |
+
+          set -e
+
+          PORT=3011
+
+          SERVER_BIN="${GITHUB_WORKSPACE}/build/debug/examples/conformance/server/conformance-server"
+
+          "${SERVER_BIN}" --port "${PORT}" --stateless &
+
+          SERVER_PID=$!
+
+          trap 'kill "${SERVER_PID}" 2>/dev/null || true; wait "${SERVER_PID}" 2>/dev/null || true' EXIT
+
+          MAX_RETRIES=30
+
+          RETRY_COUNT=0
+
+          while ! curl -s --max-time 2 -X POST "http://localhost:${PORT}/mcp" \
+
+              -H 'Content-Type: application/json' \
+
+              -H 'Accept: application/json, text/event-stream' \
+
+              -d '{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}' > /dev/null 2>&1; do
+
+              if ! kill -0 "${SERVER_PID}" 2>/dev/null; then exit 1; fi
+
+              RETRY_COUNT=$((RETRY_COUNT + 1))
+
+              if [ "${RETRY_COUNT}" -ge "${MAX_RETRIES}" ]; then exit 1; fi
+
+              sleep 0.5
+
+          done
+
+          conformance server --url "http://localhost:${PORT}/mcp" \
+
+              --spec-version 2026-07-28 --force \
+
+              --expected-failures tests/conformance/baseline-2026-07-28.yaml --verbose
+
+
+
+      - name: Run skills extension scenarios
+
+        shell: bash
+
+        env:
+
+          MCP_CONFORMANCE_PROTOCOL_VERSION: '2026-07-28'
+
+        run: |
+
+          set -e
+
+          PORT=3012
+
+          SERVER_BIN="${GITHUB_WORKSPACE}/build/debug/examples/conformance/server/conformance-server"
+
+          CLIENT_BIN="${GITHUB_WORKSPACE}/build/debug/examples/conformance/client/conformance-client"
+
+          "${SERVER_BIN}" --port "${PORT}" --stateless &
+
+          SERVER_PID=$!
+
+          trap 'kill "${SERVER_PID}" 2>/dev/null || true; wait "${SERVER_PID}" 2>/dev/null || true' EXIT
+
+          MAX_RETRIES=30
+
+          RETRY_COUNT=0
+
+          while ! curl -s --max-time 2 -X POST "http://localhost:${PORT}/mcp" \
+
+              -H 'Content-Type: application/json' \
+
+              -H 'Accept: application/json, text/event-stream' \
+
+              -d '{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}' > /dev/null 2>&1; do
+
+              if ! kill -0 "${SERVER_PID}" 2>/dev/null; then exit 1; fi
+
+              RETRY_COUNT=$((RETRY_COUNT + 1))
+
+              if [ "${RETRY_COUNT}" -ge "${MAX_RETRIES}" ]; then exit 1; fi
+
+              sleep 0.5
+
+          done
+
+          for scenario in sep-2640-skills-directory sep-2640-skills-enumeration sep-2640-skills-manifest; do
+
+              conformance server --url "http://localhost:${PORT}/mcp" \
+
+                  --force --scenario "${scenario}" \
+
+                  --expected-failures tests/conformance/baseline-2026-07-28.yaml --verbose
+
+          done
+
+          for scenario in sep-2640-client-no-prefetch sep-2640-client-verify-digest \
+
+              sep-2640-client-verify-size sep-2640-client-verify-frontmatter; do
+
+              conformance client --command "${CLIENT_BIN}" \
+
+                  --force --scenario "${scenario}" \
+
+                  --expected-failures tests/conformance/baseline-2026-07-28.yaml --verbose
+
+          done
+
+
+
+      - name: Tier 1 100% pass rate gate (zero baseline)
+
+        shell: bash
+
+        run: |
+
+          set -e
+
+          for file in tests/conformance/baseline.yaml \
+
+              tests/conformance/baseline-2025-11-25.yaml \
+
+              tests/conformance/baseline-2026-07-28.yaml; do
+
+              grep -qx 'server: \[\]' "${file}"
+
+              grep -qx 'client: \[\]' "${file}"
+
+          done
+
+          bash scripts/run-conformance.sh baseline-check \
+
+              tests/conformance/baseline-2026-07-28.yaml tests/conformance/baseline-2026-07-28.yaml
+

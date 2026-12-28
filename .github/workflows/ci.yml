@@ -151,6 +151,24 @@ jobs:
         if: runner.os == 'Linux' && matrix.build_type == 'debug' && matrix.compiler == 'gcc'
         run: cmake --build --preset debug --target mcp-compat-smoke
 
+  unity-off:
+    name: unity-off (werror)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Configure
+        run: cmake --preset debug -DMCP_WERROR=ON -DMCP_BUILD_UNITY=OFF -DMCP_WITH_OPENSSL=OFF
+
+      - name: Build
+        run: cmake --build --preset debug
+
+      - name: Test
+        run: ctest --preset debug --output-on-failure --timeout 120
+
   sanitize:
     name: sanitize (asan+ubsan)
     runs-on: ubuntu-24.04
