@@ -6,6 +6,10 @@
 
 `include/mcp/client/auth/OAuthFlowOptions.hpp` 与 `OAuthFlowClient.hpp` 定义 `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` 及 `OAuthFlowClient` 门面；`FileOAuthStore`（`include/mcp/client/auth/FileOAuthStore.hpp`）按用户键隔离令牌文件并沿用 `FileTokenCache` 的原子写与权限收紧。`Authenticate()` 按入口分派，`GetAccessToken()` 在临期时复用 `OAuthClientProvider` single-flight 刷新，`StepUp()` 只请求缺失 scope，`RedactSecrets()` 对 Bearer/令牌/密钥脱敏；不设置新默认值、不改变 `McpClient` 与既有 `OAuthClientProvider` 行为。
 
+### 统一接线（T-24，A 类 additive，默认空操作）
+
+`ClientOptions` 新增 `events_options`、`middleware_chain`、`extension_registry`、`oauth_flow_client`、`incoming_filters` 与 `outgoing_filters`，默认 `nullopt`/`nullptr`/空；未配置时旧行为不变。`McpClient` 新增 `GetEventsExtension`、`GetExtensionRegistry`、`ListEvents`、`PollEvents`、`RecoverAuthChallenge` 与 `MakeAuthChallengeHandler`；`SendRequestRaw` 同步执行客户端中间件链（支持 inspect/modify/reject）。`WireCodec` 将 `events/list|poll|stream|subscribe|unsubscribe` 与六个 `notifications/events/*` 门控到 2026-07-28 时代：2025 时代返回 `NotInEra`，2026 时代要求 `_meta` 且拒绝带 `id` 的通知。`OAuthClientProvider::DiscoverMetadata` 在显式启用 `allow_legacy_metadata_fallback` 时合成 `S256` PKCE 元数据声明，使旧版 `/authorize` + `/token` 回退流程可完成授权码交换。
+
 ## 工厂与生命周期
 
 | 符号 | 签名/类型 | 默认值/返回 | 说明 |

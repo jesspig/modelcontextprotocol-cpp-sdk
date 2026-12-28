@@ -186,6 +186,28 @@
 
 `include/mcp/ext/Middleware.hpp` 提供 `MiddlewareContext`、`MiddlewareResult`、`ServerMiddleware`、`ClientMiddleware` 与 `MiddlewareChain`（别名 `ServerMiddlewareChain`/`ClientMiddlewareChain`），对请求/响应/通知/错误四阶段支持 inspect、modify、reject；拒绝默认抛 `McpError(McpErrorCode::HandlerError, reason)`，可指定标准协议错误码。`FilterPipeline` 与 `McpServer/McpClient::Create` 签名和行为不变；通过 `ExecuteThrough` 桥接时顺序固定为「既有 `FilterPipeline` → 新中间件链」，空链即透传。拦截、改写与审计示例见 `docs/snippets/use-typed-middleware.cpp`；本 API 属本 SDK 公开扩展点，非官方核心稳定性承诺。
 
+<<< @/snippets/use-typed-middleware.cpp#server-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#server-modifier
+
+<<< @/snippets/use-typed-middleware.cpp#server-audit
+
+<<< @/snippets/use-typed-middleware.cpp#client-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#client-audit-and-bridge
+
+### 统一接线（T-24，A 类 additive，默认空操作）
+
+`ServerOptions` 新增 `events_options`（`std::optional<ext::events::EventsOptions>`）、`middleware_chain`（`std::shared_ptr<ext::MiddlewareChain>`）与 `extension_registry`（`std::shared_ptr<ext::ExtensionRegistry>`），默认 `nullopt`/`nullptr`，未配置时构造与请求分发行为完全不变。`McpServer` 新增 `RegisterEventType`、`EmitEvent`、`GetEventsServer` 与 `WireEventsHandlers`，按 2026-07-28 时代门控接入 Events 五方法；`DeriveCapabilities` 合并 Events 与注册表声明的能力，配置注册表时 `server/extensions/list` 委派 `ExtensionRegistry::HandleExtensionsList`，任务能力门统一按 `TasksExtensionDeclaredForRequest` 判定。`MakeMiddlewareFilter` 将类型化链桥接为 `MessageFilter`，顺序固定为「既有 `FilterPipeline` → 新中间件链」，并捕获 `McpError`/`std::exception` 经 `SendErrorResponse` 返回协议错误，不让异常 killing 消息循环。
+
+<<< @/snippets/register-an-extension.cpp#define-method
+
+<<< @/snippets/register-an-extension.cpp#register-and-freeze
+
+<<< @/snippets/register-an-extension.cpp#dual-end-call
+
+<<< @/snippets/register-an-extension.cpp#extensions-list
+
 ## 能力推导规则
 
 能力没有赋值入口，全部由注册状态与开关推导（每次注册后重跑，推导函数与调用点都在 `src/server/McpServer.cpp`）：

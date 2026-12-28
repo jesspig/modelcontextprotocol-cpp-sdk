@@ -6,6 +6,10 @@ This page is the **single authoritative source for signatures and field tables**
 
 `include/mcp/client/auth/OAuthFlowOptions.hpp` and `OAuthFlowClient.hpp` define `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` and the `OAuthFlowClient` facade; `FileOAuthStore` (`include/mcp/client/auth/FileOAuthStore.hpp`) namespaces token files by user key and inherits `FileTokenCache`'s atomic write and permission tightening. `Authenticate()` dispatches by entry, `GetAccessToken()` reuses `OAuthClientProvider`'s single-flight refresh when a token is near expiry, `StepUp()` requests only missing scopes, and `RedactSecrets()` redacts Bearer tokens, access/refresh tokens and client secrets; no defaults or existing `McpClient`/`OAuthClientProvider` behavior changes.
 
+### Unified wiring (T-24, additive, no-op by default)
+
+`ClientOptions` adds `events_options`, `middleware_chain`, `extension_registry`, `oauth_flow_client`, `incoming_filters`, and `outgoing_filters`, all defaulting to `nullopt`/`nullptr`/empty; leaving them unset preserves existing behavior. `McpClient` adds `GetEventsExtension`, `GetExtensionRegistry`, `ListEvents`, `PollEvents`, `RecoverAuthChallenge`, and `MakeAuthChallengeHandler`; `SendRequestRaw` runs the client middleware chain synchronously (inspect/modify/reject). `WireCodec` gates `events/list|poll|stream|subscribe|unsubscribe` and six `notifications/events/*` methods to the 2026-07-28 era: the 2025 codec returns `NotInEra`, while the 2026 codec requires `_meta` and rejects notifications carrying an `id`. `OAuthClientProvider::DiscoverMetadata` synthesizes an `S256` PKCE declaration when `allow_legacy_metadata_fallback` is explicitly enabled, allowing the legacy `/authorize` + `/token` fallback to complete the authorization-code exchange.
+
 ## Factory and lifecycle
 
 | Symbol | Signature/Type | Default/Returns | Notes |
