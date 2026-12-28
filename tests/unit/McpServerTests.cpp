@@ -7209,3 +7209,110 @@ TEST(McpServerTest, StatelessTaskOwnerAndScopesFromRequestContext) {
 
     server->Close();
 }
+
+TEST(McpServerTest, MrtrNonStringRequestStateRejectedWithReason) {
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions sopts;
+    sopts.server_info = Implementation{"test-server", "1.0.0"};
+    sopts.protocol_version = std::string(kLatestProtocolVersion);
+    sopts.request_state_key = std::string("unit-test-key");
+    auto server = McpServer::Create(std::move(pair.server), sopts);
+
+    auto client = std::make_shared<McpSessionHandler>(
+        std::move(pair.client), MakeWireCodec(std::string(kLatestProtocolVersion)));
+    client->Start();
+
+    JsonValue params(JsonValue::object_tag);
+    params["name"] = JsonValue("any-tool");
+    params["requestState"] = JsonValue(int64_t(42));
+    auto future = client->SendRequest(methods::kCallTool, std::move(params), {},
+        std::chrono::milliseconds(2000));
+
+    ASSERT_EQ(future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+    auto result = future.get();
+    ASSERT_TRUE(result.Contains("code"));
+    EXPECT_EQ(result["code"].GetInt(),
+              static_cast<int64_t>(McpErrorCode::InvalidParams));
+    auto* data = result.Find("data");
+    ASSERT_NE(data, nullptr);
+    auto* reason = data->Find("reason");
+    ASSERT_NE(reason, nullptr);
+    EXPECT_EQ(reason->GetString(), std::string("invalid_request_state"));
+
+    server->Close();
+    client->Close();
+}
+
+TEST(McpServerTest, RequestStateRejectsFutureIssuedAtUnderTtl) {
+    const std::string key = "unit-test-key";
+    JsonValue payload(JsonValue::object_tag);
+    payload["iat"] = JsonValue(static_cast<int64_t>(std::time(nullptr) + 3600));
+    payload["round"] = JsonValue(int64_t(1));
+    auto state = detail::MintRequestState(key, payload);
+    JsonValue decoded(JsonValue::object_tag);
+    EXPECT_FALSE(detail::VerifyRequestState(key, state, decoded, std::chrono::seconds(60)));
+
+    payload["iat"] = JsonValue(static_cast<int64_t>(std::time(nullptr)));
+    auto fresh = detail::MintRequestState(key, payload);
+    EXPECT_TRUE(detail::VerifyRequestState(key, fresh, decoded, std::chrono::seconds(60)));
+    EXPECT_EQ(decoded["round"].GetInt(), 1);
+}
+
+TEST(McpServerTest, TasksUpdateRejectsSealedStateBoundToDifferentTask) {
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions sopts;
+    sopts.server_info = Implementation{"test-server", "1.0.0"};
+    sopts.protocol_version = std::string(kLatestProtocolVersion);
+    sopts.request_state_key = std::string("unit-test-key");
+    auto store_path = MakeTaskStorePath();
+    std::error_code ec;
+    std::filesystem::remove(store_path, ec);
+    auto store = std::make_shared<FileTaskStore>(store_path);
+    sopts.task_store = store;
+    sopts.enable_tasks_extension = true;
+    auto server = McpServer::Create(std::move(pair.server), sopts);
+    server->SetDefaultPrincipal("test-principal");
+    auto client = std::make_shared<McpSessionHandler>(
+        std::move(pair.client), MakeWireCodec(std::string(kLatestProtocolVersion)));
+    client->Start();
+    store->CreateTask("task-a", "test-principal", 300000);
+    ASSERT_TRUE(store->SetTaskStatus("task-a", TaskStatus::InputRequired));
+    store->CreateTask("task-b", "test-principal", 300000);
+    ASSERT_TRUE(store->SetTaskStatus("task-b", TaskStatus::InputRequired));
+
+    JsonValue bound_payload(JsonValue::object_tag);
+    bound_payload["taskId"] = JsonValue("task-a");
+    bound_payload["iat"] = JsonValue(static_cast<int64_t>(std::time(nullptr)));
+    auto sealed = detail::MintRequestState("unit-test-key", bound_payload);
+
+    UpdateTaskRequestParams up;
+    up.task_id = "task-b";
+    JsonValue responses(JsonValue::object_tag);
+    responses["name"] = JsonValue("Alice");
+    up.input_responses = std::move(responses);
+    auto params = SerializeUpdateTaskRequestParams(up);
+    params["requestState"] = JsonValue(sealed);
+    auto resp = SendBareRequest(client, methods::kUpdateTask, std::move(params),
+        MetaWithTasksExtension());
+    ASSERT_TRUE(resp.Contains("code")) << resp.Dump();
+    EXPECT_EQ(resp["code"].GetInt(),
+              static_cast<int64_t>(McpErrorCode::InvalidParams));
+    EXPECT_EQ(resp["message"].GetString(), "requestState bound to a different task");
+    EXPECT_EQ(store->GetTask("task-b")->status, TaskStatus::InputRequired);
+
+    auto matching_sealed = detail::MintRequestState("unit-test-key", [&]() {
+        JsonValue p(JsonValue::object_tag);
+        p["taskId"] = JsonValue("task-b");
+        p["iat"] = JsonValue(static_cast<int64_t>(std::time(nullptr)));
+        return p;
+    }());
+    auto params_ok = SerializeUpdateTaskRequestParams(up);
+    params_ok["requestState"] = JsonValue(matching_sealed);
+    auto ok_resp = SendBareRequest(client, methods::kUpdateTask, std::move(params_ok),
+        MetaWithTasksExtension());
+    EXPECT_FALSE(ok_resp.Contains("code")) << ok_resp.Dump();
+
+    server->Close();
+    client->Close();
+    std::filesystem::remove(store_path, ec);
+}
