@@ -726,6 +726,7 @@ void McpClient::Close() {
     std::lock_guard<std::mutex> lock(cache_auth_mutex_);
     response_cache_->ClearPrivate();
     last_cache_auth_context_.clear();
+    ClearEtag();
 }
 
 void McpClient::WireClientHandlers() {
@@ -799,18 +800,28 @@ void McpClient::WireClientHandlers() {
         });
 
     handler_->SetNotificationHandler(notifications::kToolListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kResourceListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kPromptListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kResourceUpdated,
         [this](const JsonRpcNotification& notif) {
             if (notif.params && notif.params->IsObject()) {
                 if (auto* uri = notif.params->Find(detail::kUri);
                     uri && uri->IsString()) {
-                    response_cache_->Invalidate(
-                        CacheKey(methods::kReadResource, uri->GetString()));
+                    const auto key = CacheKey(methods::kReadResource, uri->GetString());
+                    response_cache_->Invalidate(key);
+                    InvalidateEtagKey(key);
                 }
             }
         });
@@ -1222,30 +1233,47 @@ std::string McpClient::CurrentCacheAuthContext() {
     return current;
 }
 
-std::optional<std::string> McpClient::GetStoredEtag(const std::string& key) {
+std::string McpClient::EtagKey(
+    std::string_view auth_context, std::string_view key)
+{
+    if (auth_context.empty()) return std::string(key);
+    std::string out(auth_context);
+    out.push_back(detail::kCacheAuthContextSeparator);
+    out.append(key);
+    return out;
+}
+
+std::optional<std::string> McpClient::GetStoredEtag(
+    const std::string& key, std::string_view auth_context)
+{
     if (!IsEtagCacheEnabled() || !options_.enable_etag_cache) return std::nullopt;
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    auto it = etag_entries_.find(key);
+    auto it = etag_entries_.find(EtagKey(auth_context, key));
     if (it == etag_entries_.end()) return std::nullopt;
     return it->second.etag;
 }
 
-std::optional<JsonValue> McpClient::GetStoredEtagBody(const std::string& key) {
+std::optional<JsonValue> McpClient::GetStoredEtagBody(
+    const std::string& key, std::string_view auth_context)
+{
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    auto it = etag_entries_.find(key);
+    auto it = etag_entries_.find(EtagKey(auth_context, key));
     if (it == etag_entries_.end()) return std::nullopt;
     return it->second.body;
 }
 
-void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result) {
+void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result,
+    std::string_view auth_context)
+{
     if (!IsEtagCacheEnabled() || !options_.enable_etag_cache) return;
     auto* et = result.Find(kEtagField);
     if (!et || !et->IsString() || et->GetString().empty()) return;
+    const auto qualified = EtagKey(auth_context, key);
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    if (etag_entries_.find(key) == etag_entries_.end()) {
-        etag_order_.push_back(key);
+    if (etag_entries_.find(qualified) == etag_entries_.end()) {
+        etag_order_.push_back(qualified);
     }
-    etag_entries_[key] = EtagEntry{et->GetString(), result};
+    etag_entries_[qualified] = EtagEntry{et->GetString(), result};
     while (etag_entries_.size() > kMaxEtagEntries && !etag_order_.empty()) {
         auto oldest = etag_order_.front();
         etag_order_.pop_front();
@@ -1253,11 +1281,42 @@ void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result) {
     }
 }
 
-void McpClient::MaybeAttachEtag(const std::string& key, RequestMeta& meta) {
-    auto etag = GetStoredEtag(key);
+void McpClient::MaybeAttachEtag(
+    const std::string& key, RequestMeta& meta, std::string_view auth_context)
+{
+    auto etag = GetStoredEtag(key, auth_context);
     if (!etag) return;
     if (!meta.extensions) meta.extensions = JsonValue(JsonValue::object_tag);
     (*meta.extensions)[kIfNoneMatchField] = JsonValue(*etag);
+}
+
+void McpClient::InvalidateEtagKey(std::string_view key) {
+    const std::string suffix =
+        std::string(1, detail::kCacheAuthContextSeparator) + std::string(key);
+    std::lock_guard<std::mutex> lk(etag_mutex_);
+    for (auto it = etag_entries_.begin(); it != etag_entries_.end();) {
+        const auto& stored = it->first;
+        if (stored == key ||
+            (stored.size() >= suffix.size() &&
+             stored.compare(stored.size() - suffix.size(),
+                 suffix.size(), suffix) == 0)) {
+            it = etag_entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    etag_order_.erase(
+        std::remove_if(etag_order_.begin(), etag_order_.end(),
+            [this](const std::string& k) {
+                return etag_entries_.find(k) == etag_entries_.end();
+            }),
+        etag_order_.end());
+}
+
+void McpClient::ClearEtag() {
+    std::lock_guard<std::mutex> lk(etag_mutex_);
+    etag_entries_.clear();
+    etag_order_.clear();
 }
 
 ListToolsResult McpClient::ListTools(
@@ -1271,13 +1330,13 @@ ListToolsResult McpClient::ListTools(
             key, std::nullopt, auth_context)) {
         return DeserializeListToolsResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListTools, "tools", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListToolsResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListToolsResult(result);
 }
@@ -1415,13 +1474,13 @@ ListResourcesResult McpClient::ListResources(
             key, std::nullopt, auth_context)) {
         return DeserializeListResourcesResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListResources, "resources", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListResourcesResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListResourcesResult(result);
 }
@@ -1453,13 +1512,13 @@ ListResourceTemplatesResult McpClient::ListResourceTemplates(
             key, std::nullopt, auth_context)) {
         return DeserializeListResourceTemplatesResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListResourceTemplates, "resourceTemplates", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListResourceTemplatesResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListResourceTemplatesResult(result);
 }
@@ -1505,14 +1564,14 @@ ReadResourceResult McpClient::ReadResource(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kReadResource, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeReadResourceResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeReadResourceResult(result_json);
 }
@@ -1546,13 +1605,13 @@ ListPromptsResult McpClient::ListPrompts(
             key, std::nullopt, auth_context)) {
         return DeserializeListPromptsResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListPrompts, "prompts", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListPromptsResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListPromptsResult(result);
 }
@@ -1624,10 +1683,10 @@ SkillsListResult McpClient::ListSkills(
             key, std::nullopt, auth_context)) {
         return DeserializeSkillsListResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListSkills, "skills", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeSkillsListResult(*cached);
     }
     if (auto* hint = result.Find(detail::kCacheHint); hint && hint->IsObject()) {
@@ -1639,7 +1698,7 @@ SkillsListResult McpClient::ListSkills(
                 result[detail::kCacheScope] = *scope;
         }
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeSkillsListResult(result);
 }
@@ -1677,14 +1736,14 @@ SkillsGetResult McpClient::GetSkill(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kGetSkill, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeSkillsGetResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeSkillsGetResult(result_json);
 }
@@ -1729,14 +1788,14 @@ ReadDirectoryResult McpClient::ReadDirectory(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kReadDirectory, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeReadDirectoryResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeReadDirectoryResult(result_json);
 }

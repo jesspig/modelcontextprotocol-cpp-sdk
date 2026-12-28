@@ -49,7 +49,7 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 
 | 领域 | 状态 | 落点 |
 |------|------|------|
-| 缓存提示默认与校验 | 对等 | modern 未配置时返回 `ttlMs=0`、`cacheScope="private"`；显式提示必须同时含两字段且取值合法（`ttlMs>=0`、scope 为 public/private），否则 `InvalidParams`；legacy 线格式不变（`74c143b`） |
+| 缓存提示默认与校验 | 对等 | modern 未配置时返回 `ttlMs=0`、`cacheScope="private"`；显式提示必须同时含两字段且取值合法（`0<=ttlMs<=86400000`、scope 为 public/private），否则 `InvalidParams`；客户端 ETag 存表按授权上下文分区并随通知失效，HTTP 私有 ETag 绑定 principal；legacy 线格式不变（`74c143b`） |
 | logging 门控 | 对等 | modern 请求无 `logLevel` 时 `RequestContext::Log` 与两参 `SendLoggingMessage` 静默；HTTP 无响应流时丢弃日志通知，stdio/InMemory 保持点对点（`e1c41df`） |
 | serverInfo 回填 | 对等 | modern 结果 `_meta["io.modelcontextprotocol/serverInfo"]` 由会话层逐结果注入，保留调用方已有值；discover/initialize 统一走 `ResolveServerInfo`；legacy 不变（`eab0e18`） |
 | roots 变更通知门控 | 对等 | `notifications/roots/list_changed` 移入 2025-only 集合；modern 客户端发送抛 `ProtocolViolation`，legacy（>= 2025-06-18）保持可发（`6eea5c6`） |

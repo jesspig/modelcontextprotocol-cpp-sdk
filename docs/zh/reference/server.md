@@ -141,7 +141,7 @@
 | `protocol_version` | `std::optional<std::string>` | `nullopt` | 固定线路编解码版本并覆盖协商结果（每会话写入）；不改变能力集合 |
 | `server_instructions` | `std::optional<std::string>` | `nullopt` | 随 `initialize`/`discover` 下发 `instructions` |
 | `initialization_timeout` | `std::chrono::seconds` | `60` | **服务端实现当前无任何读取点**（仅客户端同名项生效）；不要依赖它约束握手 |
-| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | 按方法静态映射 `ttlMs`/`cacheScope`；modern 时代缺字段或非法值抛 `InvalidParams` |
+| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | 按方法静态映射 `ttlMs`/`cacheScope`；modern 时代缺字段或非法值（`ttlMs < 0` 或 `> 86400000`、`cacheScope` 非 `public`/`private`）抛 `InvalidParams` |
 | `cache_hint_resolver` | `std::function<std::optional<CacheHint>(std::string_view method)>` | 空 | 优先级高于 `cache_hints`，可被 `SetCacheable` 运行时替换 |
 | `request_state_verifier` | `std::function<bool(std::string_view)>` | 空 | MRTR `requestState` 校验器；给了它就不再用 `request_state_key` 内置校验 |
 | `request_state_key` | `std::optional<std::string>` | `nullopt` | HMAC 密钥：置值即接内置校验器，并在回 `input_required` 时签入 `iat` |
