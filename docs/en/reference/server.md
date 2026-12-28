@@ -186,6 +186,28 @@ Every field is declared in `include/mcp/server/ServerOptions.hpp`; the construct
 
 `include/mcp/ext/Middleware.hpp` provides `MiddlewareContext`, `MiddlewareResult`, `ServerMiddleware`, `ClientMiddleware`, and `MiddlewareChain` (aliases `ServerMiddlewareChain`/`ClientMiddlewareChain`), supporting inspect, modify, and reject across the request, response, notification, and error phases. Rejection throws `McpError(McpErrorCode::HandlerError, reason)` by default, or an explicit standard protocol error code. `FilterPipeline` and `McpServer/McpClient::Create` keep their signatures and behavior; when bridged with `ExecuteThrough`, the order is fixed as legacy `FilterPipeline` first, typed chain second, and an empty chain passes through unchanged. Intercept, modify, and audit examples live in `docs/snippets/use-typed-middleware.cpp`; this API is an SDK extension point rather than an official core stability guarantee.
 
+<<< @/snippets/use-typed-middleware.cpp#server-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#server-modifier
+
+<<< @/snippets/use-typed-middleware.cpp#server-audit
+
+<<< @/snippets/use-typed-middleware.cpp#client-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#client-audit-and-bridge
+
+### Unified wiring (T-24, additive, no-op by default)
+
+`ServerOptions` adds `events_options` (`std::optional<ext::events::EventsOptions>`), `middleware_chain` (`std::shared_ptr<ext::MiddlewareChain>`), and `extension_registry` (`std::shared_ptr<ext::ExtensionRegistry>`), all defaulting to `nullopt`/`nullptr`; leaving them unset leaves construction and dispatch behavior unchanged. `McpServer` adds `RegisterEventType`, `EmitEvent`, `GetEventsServer`, and `WireEventsHandlers`, wiring the five Events methods behind the 2026-07-28 era gate; `DeriveCapabilities` merges Events and registry-declared capabilities, `server/extensions/list` delegates to `ExtensionRegistry::HandleExtensionsList` when a registry is configured, and task capability gates share `TasksExtensionDeclaredForRequest`. `MakeMiddlewareFilter` bridges the typed chain into a `MessageFilter` with the fixed order "legacy `FilterPipeline` first, typed chain second", catching `McpError`/`std::exception` and converting rejection into `SendErrorResponse` so exceptions cannot kill the message loop.
+
+<<< @/snippets/register-an-extension.cpp#define-method
+
+<<< @/snippets/register-an-extension.cpp#register-and-freeze
+
+<<< @/snippets/register-an-extension.cpp#dual-end-call
+
+<<< @/snippets/register-an-extension.cpp#extensions-list
+
 ## Capability derivation
 
 Capabilities have no assignment entry point and are derived purely from registrations and flags (re-run after every registration; the derivation function and its call sites are in `src/server/McpServer.cpp`):
