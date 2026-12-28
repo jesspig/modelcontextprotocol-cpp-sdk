@@ -920,3 +920,96 @@ TEST(WireCodecTest, Rev2026RejectsInvalidTaskIdsFilter) {
     oversized["params"]["notifications"]["taskIds"] = JsonValue(std::move(too_many));
     EXPECT_EQ(modern->ValidateRequest(methods::kSubscribe, oversized), WireValidation::Invalid);
 }
+
+TEST(WireCodecTest, FiveProtocolVersionsEraMappingMatchesModernThreshold) {
+    for (auto version : kProtocolVersions) {
+        SCOPED_TRACE(std::string(version));
+        auto codec = MakeWireCodec(version);
+        ASSERT_NE(codec, nullptr);
+        EXPECT_EQ(codec->Era() == kModernProtocolVersion, IsModernProtocolVersion(version));
+    }
+}
+
+TEST(WireCodecTest, DualEraMethodTableExactPartition) {
+    auto legacy = MakeWireCodec(std::string(kLegacyProtocolVersion));
+    auto modern = MakeWireCodec(std::string(kLatestProtocolVersion));
+    const std::string_view kCommon[] = {
+        "tools/list", "tools/call", "resources/list", "resources/read",
+        "resources/templates/list", "prompts/list", "prompts/get",
+        "completion/complete", "server/extensions/list",
+    };
+    const std::string_view kLegacyOnly[] = {
+        "initialize", "ping", "resources/subscribe", "resources/unsubscribe",
+        "logging/setLevel", "roots/list", "sampling/createMessage",
+        "elicitation/create", "tasks/result", "tasks/list",
+    };
+    const std::string_view kModernOnly[] = {
+        "server/discover", "subscriptions/listen", "tasks/delete",
+        "skills/list", "skills/get", "resources/directory/read",
+    };
+    const std::string_view kBothErasTasks[] = {"tasks/get", "tasks/update", "tasks/cancel"};
+    for (auto method : kCommon) {
+        SCOPED_TRACE(std::string(method));
+        EXPECT_TRUE(legacy->HasRequestMethod(method));
+        EXPECT_TRUE(modern->HasRequestMethod(method));
+    }
+    for (auto method : kLegacyOnly) {
+        SCOPED_TRACE(std::string(method));
+        EXPECT_TRUE(legacy->HasRequestMethod(method));
+        EXPECT_FALSE(modern->HasRequestMethod(method));
+    }
+    for (auto method : kModernOnly) {
+        SCOPED_TRACE(std::string(method));
+        EXPECT_FALSE(legacy->HasRequestMethod(method));
+        EXPECT_TRUE(modern->HasRequestMethod(method));
+    }
+    for (auto method : kBothErasTasks) {
+        SCOPED_TRACE(std::string(method));
+        EXPECT_TRUE(legacy->HasRequestMethod(method));
+        EXPECT_TRUE(modern->HasRequestMethod(method));
+    }
+    EXPECT_EQ(legacy->HasNotificationMethod("notifications/message"),
+              modern->HasNotificationMethod("notifications/message"));
+    EXPECT_TRUE(legacy->HasNotificationMethod("notifications/initialized"));
+    EXPECT_FALSE(modern->HasNotificationMethod("notifications/initialized"));
+    EXPECT_FALSE(legacy->HasNotificationMethod("notifications/tasks"));
+    EXPECT_TRUE(modern->HasNotificationMethod("notifications/tasks"));
+}
+
+TEST(WireCodecTest, DualEraErrorCodeMapping) {
+    auto legacy = MakeWireCodec(std::string(kLegacyProtocolVersion));
+    auto modern = MakeWireCodec(std::string(kLatestProtocolVersion));
+    EXPECT_EQ(legacy->EncodeErrorCode(-32002), -32002);
+    EXPECT_EQ(modern->EncodeErrorCode(-32002),
+              static_cast<int32_t>(McpErrorCode::InvalidParams));
+    for (int32_t code : {-32601, -32602, -32020, -32021, -32022, -32042}) {
+        SCOPED_TRACE(code);
+        EXPECT_EQ(legacy->EncodeErrorCode(code), code);
+        EXPECT_EQ(modern->EncodeErrorCode(code), code);
+    }
+    for (int32_t code : {-32003, -32004, -32001}) {
+        SCOPED_TRACE(code);
+        EXPECT_EQ(legacy->EncodeErrorCode(code), code);
+        EXPECT_EQ(modern->EncodeErrorCode(code),
+                  static_cast<int32_t>(McpErrorCode::InternalError));
+    }
+}
+
+TEST(WireCodecTest, Rev2026ValidateResponseRequiresCompleteResultTypeForAllListMethods) {
+    auto modern = MakeWireCodec(std::string(kLatestProtocolVersion));
+    const std::string_view kListMethods[] = {
+        "tools/list", "resources/list", "resources/templates/list",
+        "prompts/list", "skills/list", "server/extensions/list",
+    };
+    JsonValue bare(JsonValue::object_tag);
+    JsonValue complete(JsonValue::object_tag);
+    complete["resultType"] = JsonValue("complete");
+    JsonValue input_required(JsonValue::object_tag);
+    input_required["resultType"] = JsonValue("input_required");
+    for (auto method : kListMethods) {
+        SCOPED_TRACE(std::string(method));
+        EXPECT_EQ(modern->ValidateResponse(method, bare), WireValidation::Invalid);
+        EXPECT_EQ(modern->ValidateResponse(method, complete), WireValidation::Ok);
+        EXPECT_EQ(modern->ValidateResponse(method, input_required), WireValidation::Invalid);
+    }
+}
