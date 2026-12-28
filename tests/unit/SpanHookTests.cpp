@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace mcp;
@@ -43,7 +44,7 @@ struct SessionPair {
 };
 
 struct SpanRecorder {
-    std::mutex mutex;
+    mutable std::mutex mutex;
     std::vector<SpanEvent> events;
 
     SpanHandler Handler() {
@@ -53,7 +54,7 @@ struct SpanRecorder {
         };
     }
 
-    std::optional<SpanEvent> Find(SpanKind kind, SpanPhase phase) {
+    std::optional<SpanEvent> Find(SpanKind kind, SpanPhase phase) const {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& event : events) {
             if (event.kind == kind && event.phase == phase) return event;
@@ -61,7 +62,7 @@ struct SpanRecorder {
         return std::nullopt;
     }
 
-    std::size_t Count(SpanKind kind, SpanPhase phase) {
+    std::size_t Count(SpanKind kind, SpanPhase phase) const {
         std::lock_guard<std::mutex> lock(mutex);
         std::size_t total = 0;
         for (const auto& event : events) {
@@ -90,6 +91,26 @@ JsonValue CallServer(const SessionPair& sp, const RequestMeta& meta) {
         JsonValue(JsonValue::object_tag), meta, std::chrono::milliseconds(2000));
     EXPECT_EQ(future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
     return future.get();
+}
+
+bool WaitForSpanPairing(const SpanRecorder& client, const SpanRecorder& server) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    while (std::chrono::steady_clock::now() < deadline) {
+        bool paired = true;
+        for (auto kind : {SpanKind::ServerRequest, SpanKind::TransportReceive,
+                 SpanKind::TransportSend}) {
+            if (server.Count(kind, SpanPhase::Begin) !=
+                    server.Count(kind, SpanPhase::End) ||
+                client.Count(kind, SpanPhase::Begin) !=
+                    client.Count(kind, SpanPhase::End)) {
+                paired = false;
+                break;
+            }
+        }
+        if (paired) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
 }
 
 } // namespace
@@ -280,6 +301,7 @@ TEST(SpanHookTest, ValidTraceContextPairsOnClientAndServer) {
         meta.baggage = "userId=42";
         auto result = CallServer(sp, meta);
         EXPECT_FALSE(result.Contains("code"));
+        EXPECT_TRUE(WaitForSpanPairing(client_recorder, server_recorder));
 
         for (auto kind : {SpanKind::ServerRequest, SpanKind::TransportReceive,
                  SpanKind::TransportSend}) {
