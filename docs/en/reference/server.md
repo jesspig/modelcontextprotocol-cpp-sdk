@@ -182,6 +182,10 @@ The queries are declared in `include/mcp/server/McpServer.hpp` and `RequestConte
 
 Every field is declared in `include/mcp/server/ServerOptions.hpp`; the construction-time effects and the individual read sites are in `src/server/McpServer.cpp`.
 
+### Typed middleware (additive, no-op by default)
+
+`include/mcp/ext/Middleware.hpp` provides `MiddlewareContext`, `MiddlewareResult`, `ServerMiddleware`, `ClientMiddleware`, and `MiddlewareChain` (aliases `ServerMiddlewareChain`/`ClientMiddlewareChain`), supporting inspect, modify, and reject across the request, response, notification, and error phases. Rejection throws `McpError(McpErrorCode::HandlerError, reason)` by default, or an explicit standard protocol error code. `FilterPipeline` and `McpServer/McpClient::Create` keep their signatures and behavior; when bridged with `ExecuteThrough`, the order is fixed as legacy `FilterPipeline` first, typed chain second, and an empty chain passes through unchanged. Intercept, modify, and audit examples live in `docs/snippets/use-typed-middleware.cpp`; this API is an SDK extension point rather than an official core stability guarantee.
+
 ## Capability derivation
 
 Capabilities have no assignment entry point and are derived purely from registrations and flags (re-run after every registration; the derivation function and its call sites are in `src/server/McpServer.cpp`):

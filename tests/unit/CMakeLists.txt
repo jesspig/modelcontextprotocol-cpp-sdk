@@ -110,3 +110,7 @@ mcp_discover_tests(mcp-events-webhook-tests)
 add_executable(mcp-extension-registry-tests ExtensionRegistryTests.cpp)
 target_link_libraries(mcp-extension-registry-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-extension-registry-tests)
+
+add_executable(mcp-middleware-tests MiddlewareTests.cpp)
+target_link_libraries(mcp-middleware-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-middleware-tests)

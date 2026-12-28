@@ -19,6 +19,7 @@ resource: src/protocol/McpSessionHandler.cpp
 | WireCodec | 按时代划分的线协议词汇表：方法判定、校验、meta 处理 | [/classes/wire-codec.md](../classes/wire-codec.md) |
 | MessageChannel | 有界异步队列（替代 asio channel） | [/classes/message-channel.md](../classes/message-channel.md) |
 | MessageFilter / FilterPipeline | 入站/出站过滤器管线 | [/concepts/meta-and-filters.md](../concepts/meta-and-filters.md) |
+| MiddlewareChain / ServerMiddleware / ClientMiddleware | 四阶段 inspect/modify/reject 类型化中间件，默认空操作；`ExecuteThrough` 固定先旧管线后新链 | [../../include/mcp/ext/Middleware.hpp](../../include/mcp/ext/Middleware.hpp) |
 | IncomingRequestMeta | 请求侧 meta 解析结果 | [/concepts/meta-and-filters.md](../concepts/meta-and-filters.md) |
 | SpanHooks | 无第三方依赖的服务端请求/传输边界观测钩子 | [/concepts/span-hooks.md](../concepts/span-hooks.md) |
 
