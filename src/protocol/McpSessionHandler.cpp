@@ -493,8 +493,10 @@ void McpSessionHandler::OnRequest(const JsonRpcRequest& req) {
 
     if (request_state_verifier_ && req.params) {
         auto* rs = req.params->Find(detail::kRequestState);
-        if (rs && rs->IsString()) {
-            if (!request_state_verifier_(rs->GetString())) {
+        if (rs) {
+            const bool valid = rs->IsString() &&
+                request_state_verifier_(rs->GetString());
+            if (!valid) {
                 JsonValue data(JsonValue::object_tag);
                 data[detail::kReason] = JsonValue("invalid_request_state");
                 reject(McpErrorCode::InvalidParams,

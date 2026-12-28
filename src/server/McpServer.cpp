@@ -2497,6 +2497,37 @@ void McpServer::WireTaskHandlers() {
                                      "tasks/update must not carry both result and inputResponses")));
                         return;
                     }
+                    if (options_.request_state_key && req.params) {
+                        auto* rs = req.params->Find(detail::kRequestState);
+                        if (rs && rs->IsString()) {
+                            JsonValue payload(JsonValue::object_tag);
+                            if (!detail::VerifyRequestState(
+                                    *options_.request_state_key, rs->GetString(), payload)) {
+                                p.set_exception(std::make_exception_ptr(
+                                    McpError(McpErrorCode::InvalidParams,
+                                        "invalid requestState",
+                                        [&]() {
+                                            JsonValue d(JsonValue::object_tag);
+                                            d[detail::kReason] =
+                                                JsonValue("invalid_request_state");
+                                            return d;
+                                        }())));
+                                return;
+                            }
+                            const JsonValue* bound = payload.Find("taskId");
+                            if (!bound) bound = payload.Find("task_id");
+                            if (bound && (!bound->IsString() ||
+                                    bound->GetString() != params.task_id)) {
+                                JsonValue d(JsonValue::object_tag);
+                                d[detail::kReason] = JsonValue("request_state_task_mismatch");
+                                p.set_exception(std::make_exception_ptr(
+                                    McpError(McpErrorCode::InvalidParams,
+                                        "requestState bound to a different task",
+                                        std::move(d))));
+                                return;
+                            }
+                        }
+                    }
                     auto existing = store->GetTask(params.task_id);
                     if (!existing || !IsTaskOwnedBySession(*existing, TaskOwnerFor(req)) || !TaskScopeAllows(*existing, req)) {
                         p.set_exception(std::make_exception_ptr(
