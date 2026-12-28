@@ -95,6 +95,14 @@ std::vector<std::pair<std::string, TriggerRegistration>> TriggerRegistry::Match(
     return out;
 }
 
+std::vector<std::pair<std::string, TriggerRegistration>> TriggerRegistry::Snapshot() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::pair<std::string, TriggerRegistration>> out;
+    out.reserve(entries_.size());
+    for (const auto& entry : entries_) out.push_back(entry);
+    return out;
+}
+
 JsonValue SerializeTriggerEvent(const std::string& type, const JsonValue& data) {
     JsonValue out(JsonValue::object_tag);
     out["type"] = JsonValue(type);
