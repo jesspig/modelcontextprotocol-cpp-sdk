@@ -274,6 +274,7 @@ target_sources(mcp-ext PRIVATE
     src/ext/WebhookSecurity.cpp
     src/ext/ExtensionRegistry.cpp
     src/ext/Middleware.cpp
+    src/ext/TasksExtension.cpp
     src/ext/Triggers.cpp)
 target_link_libraries(mcp-ext PUBLIC mcp-core mcp-transport)
 mcp_setup_library(mcp-ext)
