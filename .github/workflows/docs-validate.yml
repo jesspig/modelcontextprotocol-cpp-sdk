@@ -1,6 +1,7 @@
 name: Docs Validate
 
 on:
+  workflow_dispatch:
   push:
     branches: [develop, 'release/**']
     paths:
