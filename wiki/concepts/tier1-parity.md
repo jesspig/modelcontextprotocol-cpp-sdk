@@ -146,6 +146,10 @@ CI 另改 per-leg 基线映射：`.github/workflows/conformance.yml` 的 server/
 C++ 0.3.13 现状以本轮 `cmake --preset debug`、`cmake --build --preset debug`（386/386）与 `ctest --test-dir build/debug -N`（Total Tests: 1251）实测为唯一基准，替代上文 2026-11-18 历史版本快照；45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照，不据此宣称已达 2026-12-28 全量对齐。
 
 
+## T-23 七席版本刷新与互操作矩阵（2026-12-28）
+
+按 [spec/01-goal.md](../../.handoff/tasks/official-latest-alignment-20261228-194549/spec/01-goal.md) 官方一手基线，Tier 1 由六席扩为七席（新增 Swift 1.0.0，2026-12-16 晋升）；版本锁更新为 TypeScript v1 1.32.3 / v2 2.6.0（@modelcontextprotocol/node 2.1.3）、Python 2.4.1、C# 2.5.0、Go 1.9.1、Rust rmcp-v3.17.0、Ruby 1.15.0、Swift 1.0.0。REQUIRED 双向实测单元格经 `scripts/run-interop.sh all` 16/16 PASS（C++ ↔ TS v1 / Python 2.4.1 核心、Tasks 原始 JSON-RPC、OAuth、Streamable HTTP 与超时）；TS v2 拆包仅作版本锁安装，C# / Go / Rust / Ruby / Swift 因无对应 fixture（另 Ruby/Swift 缺本机工具链、C# v2.5.0 缺 .NET 11）标 BLOCKED 并写明确原因，不虚报 PASS。详见 [cross-sdk-interop.md](cross-sdk-interop.md) 与 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-23/`。
+
 ## 相关页面
 
 - [/tests.md](/tests.md) — 用例数与 conformance 实测
