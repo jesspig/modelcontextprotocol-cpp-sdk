@@ -5,6 +5,7 @@
 #include <mcp/Meta.hpp>
 #include <mcp/detail/McpParamAnnotations.hpp>
 #include <mcp/protocol/McpSessionHandler.hpp>
+#include <mcp/ext/EventsServer.hpp>
 #include <mcp/ext/Triggers.hpp>
 #include <mcp/ext/ServerCard.hpp>
 #include <mcp/server/McpServerTool.hpp>
@@ -105,6 +106,10 @@ public:
                          const std::string& webhook_url);
     [[nodiscard]] bool UnregisterTrigger(const std::string& id);
     void EmitTriggerEvent(const std::string& type, JsonValue data = {});
+    void RegisterEventType(ext::events::EventTypeDescriptor descriptor);
+    std::string EmitEvent(std::string_view name, JsonValue data,
+                          std::optional<std::string_view> event_id = std::nullopt);
+    [[nodiscard]] std::shared_ptr<ext::events::EventsServer> GetEventsServer() const;
 
     [[nodiscard]] std::shared_ptr<const ClientCapabilities> GetClientCapabilities() const;
     [[nodiscard]] std::shared_ptr<const ClientCapabilities> GetClientCapabilities(
@@ -133,6 +138,7 @@ private:
     void WirePromptHandlers();
     void WireCoreHandlers();
     void WireExtensionHandlers();
+    void WireEventsHandlers();
     void WireTaskHandlers();
     void WireSkillHandlers();
     void WireSubscriptionHandlers();
@@ -234,6 +240,7 @@ private:
     std::vector<Skill> skills_;
     bool skills_directory_read_{false};
     ext::TriggerRegistry triggers_;
+    std::shared_ptr<ext::events::EventsServer> events_server_;
 
     std::shared_ptr<const ClientCapabilities> client_capabilities_;
     std::shared_ptr<const Implementation> client_info_;

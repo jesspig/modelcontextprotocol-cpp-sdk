@@ -1013,3 +1013,39 @@ TEST(WireCodecTest, Rev2026ValidateResponseRequiresCompleteResultTypeForAllListM
         EXPECT_EQ(modern->ValidateResponse(method, input_required), WireValidation::Invalid);
     }
 }
+
+
+TEST(WireCodecTest, EventsMethodsAreGatedTo2026Era) {
+    auto modern = MakeWireCodec("2026-07-28");
+    auto legacy = MakeWireCodec("2025-11-25");
+    for (std::string_view method : {"events/list", "events/poll", "events/stream",
+                                    "events/subscribe", "events/unsubscribe"}) {
+        EXPECT_TRUE(modern->HasRequestMethod(method)) << method;
+        EXPECT_EQ(legacy->ValidateRequest(method, JsonValue(JsonValue::object_tag)),
+                  WireValidation::NotInEra) << method;
+    }
+    for (std::string_view method : {"notifications/events/active",
+                                    "notifications/events/event",
+                                    "notifications/events/heartbeat",
+                                    "notifications/events/error",
+                                    "notifications/events/terminated",
+                                    "notifications/events/list_changed"}) {
+        EXPECT_TRUE(modern->HasNotificationMethod(method)) << method;
+        EXPECT_EQ(legacy->ValidateNotification(method, JsonValue(JsonValue::object_tag)),
+                  WireValidation::NotInEra) << method;
+    }
+    JsonValue raw = JsonValue::Parse(
+        R"({"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"x"}})");
+    EXPECT_EQ(modern->ValidateRequest("events/poll", raw), WireValidation::Invalid);
+    JsonValue with_meta = JsonValue::Parse(
+        R"({"jsonrpc":"2.0","id":1,"method":"events/poll","params":{"name":"x","_meta":{}}})");
+    EXPECT_EQ(modern->ValidateRequest("events/poll", with_meta), WireValidation::Ok);
+    JsonValue notif = JsonValue::Parse(
+        R"({"jsonrpc":"2.0","method":"notifications/events/event","params":{}})");
+    EXPECT_EQ(modern->ValidateNotification("notifications/events/event", notif),
+              WireValidation::Ok);
+    JsonValue bad_notif = JsonValue::Parse(
+        R"({"jsonrpc":"2.0","method":"notifications/events/event","id":9,"params":{}})");
+    EXPECT_EQ(modern->ValidateNotification("notifications/events/event", bad_notif),
+              WireValidation::Invalid);
+}

@@ -75,5 +75,9 @@ private:
 using ServerMiddlewareChain = MiddlewareChain;
 using ClientMiddlewareChain = MiddlewareChain;
 
+MCP_API std::shared_ptr<MessageFilter> MakeMiddlewareFilter(
+    std::shared_ptr<const MiddlewareChain> chain,
+    std::function<void(const JsonRpcMessage& message, const McpError& error)> on_error = nullptr);
+
 } // namespace ext
 } // namespace mcp

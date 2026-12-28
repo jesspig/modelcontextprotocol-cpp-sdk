@@ -3,6 +3,9 @@
 #include <detail/SchemaValidation.hpp>
 #include <mcp/client/McpClient.hpp>
 #include <mcp/client/SkillVerify.hpp>
+#include <mcp/client/auth/OAuthFlowClient.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
+#include <mcp/ext/Middleware.hpp>
 #include <mcp/McpError.hpp>
 #include <mcp/Log.hpp>
 #include <mcp/Transport.hpp>
@@ -627,9 +630,32 @@ McpClient::McpClient(
         }
     }
 
+    if (options_.events_options) {
+        events_extension_ = std::make_shared<ext::events::EventsClientExtension>(
+            *options_.events_options);
+    }
+    std::shared_ptr<FilterPipeline> incoming = options_.incoming_filters;
+    if (options_.middleware_chain) {
+        auto combined = std::make_shared<FilterPipeline>();
+        if (incoming) {
+            auto legacy = incoming;
+            combined->AddFilter(std::make_shared<MessageFilterFuncAdapter>(
+                [legacy](const JsonRpcMessage& msg, MessageFilterNext next) {
+                    legacy->Execute(msg, std::move(next));
+                }));
+        }
+        combined->AddFilter(ext::MakeMiddlewareFilter(options_.middleware_chain,
+            [this](const JsonRpcMessage& message, const McpError& error) {
+                if (const auto* req = AsRequest(message)) {
+                    handler_->SendErrorResponse(req->id, error.Code(),
+                        error.what(), std::nullopt, req->session_id);
+                }
+            }));
+        incoming = std::move(combined);
+    }
     auto codec = MakeWireCodec(std::string(kLatestProtocolVersion));
     handler_ = std::make_shared<McpSessionHandler>(
-        transport_, std::move(codec));
+        transport_, std::move(codec), std::move(incoming), options_.outgoing_filters);
     handler_->SetMaxTotalTimeout(options_.max_total_timeout);
     if (options_.span_handler) {
         handler_->SetSpanHandler(std::move(options_.span_handler));
@@ -2204,6 +2230,24 @@ std::future<JsonValue> McpClient::SendRequestRaw(
     auto effective_meta = HasExplicitRequestMeta(meta)
         ? meta
         : BuildClientMeta(options_, CurrentNegotiation()->negotiated_version);
+    if (options_.middleware_chain && options_.middleware_chain->Size() > 0) {
+        JsonRpcRequest outgoing;
+        outgoing.method = std::string(method);
+        outgoing.params = params;
+        outgoing.meta = SerializeRequestMeta(effective_meta);
+        const auto result = options_.middleware_chain->Run(
+            ext::MiddlewareContext::FromMessage(outgoing, {},
+                CurrentNegotiation()->negotiated_version));
+        const auto* edited = AsRequest(result.message);
+        if (!edited) {
+            throw McpError(McpErrorCode::HandlerError,
+                "client middleware replaced the outgoing request");
+        }
+        if (edited->meta && edited->meta->Dump() != outgoing.meta->Dump()) {
+            effective_meta = DeserializeRequestMeta(*edited->meta);
+        }
+        params = edited->params.value_or(JsonValue(JsonValue::object_tag));
+    }
     return handler_->SendRequest(method, std::move(params), effective_meta, timeout);
 }
 
@@ -2318,6 +2362,62 @@ void McpClient::SendRootsListChanged() {
             std::string(negotiated));
     }
     handler_->SendNotification(notifications::kRootsListChanged, {});
+}
+
+void McpClient::RequireEventsExtension() const {
+    if (!events_extension_) {
+        throw McpError(McpErrorCode::HandlerError, "events extension is not enabled");
+    }
+    if (!IsModernProtocol()) {
+        throw McpError(McpErrorCode::ProtocolViolation,
+            "events extension requires protocol version " +
+            std::string(kModernProtocolVersion));
+    }
+}
+
+std::shared_ptr<ext::events::EventsClientExtension> McpClient::GetEventsExtension() const {
+    return events_extension_;
+}
+
+std::shared_ptr<ext::ExtensionRegistry> McpClient::GetExtensionRegistry() const {
+    return options_.extension_registry;
+}
+
+JsonValue McpClient::ListEvents(const JsonValue& params) {
+    RequireEventsExtension();
+    JsonValue request_params = params.IsObject() ? params : JsonValue(JsonValue::object_tag);
+    return SendRequest(std::string(ext::events::kEventsList),
+        std::move(request_params)).get();
+}
+
+std::vector<JsonValue> McpClient::PollEvents(
+    std::string_view name, const JsonValue& arguments) {
+    RequireEventsExtension();
+    JsonValue params = events_extension_->BuildPollParams(name, arguments);
+    if (const auto cursor = events_extension_->CursorFor(name, arguments)) {
+        params["cursor"] = JsonValue(*cursor);
+    }
+    JsonValue result = SendRequest(std::string(ext::events::kEventsPoll),
+        std::move(params)).get();
+    return events_extension_->ApplyPollResult(name, arguments, result);
+}
+
+OAuthRecoveryOutcome McpClient::RecoverAuthChallenge(
+    int status_code, std::string_view www_authenticate) {
+    if (!options_.oauth_flow_client) {
+        throw McpError(McpErrorCode::HandlerError, "oauth flow client is not configured");
+    }
+    return options_.oauth_flow_client->RecoverFromChallenge(status_code, www_authenticate);
+}
+
+std::function<std::string(std::string_view)> McpClient::MakeAuthChallengeHandler() {
+    return [this](std::string_view www_authenticate) -> std::string {
+        try {
+            return RecoverAuthChallenge(401, www_authenticate).access_token;
+        } catch (...) {
+            return {};
+        }
+    };
 }
 
 } // namespace mcp

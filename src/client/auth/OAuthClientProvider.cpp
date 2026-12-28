@@ -590,6 +590,7 @@ bool OAuthClientProvider::DiscoverMetadata() {
         legacy_meta.issuer = options_.server_url;
         legacy_meta.authorization_endpoint = options_.server_url + "/authorize";
         legacy_meta.token_endpoint = options_.server_url + "/token";
+        legacy_meta.code_challenge_methods_supported = {"S256"};
         ValidateMetadataEndpoints(legacy_meta);
         std::lock_guard<std::recursive_mutex> lock(state_mutex_);
         metadata_ = std::move(legacy_meta);

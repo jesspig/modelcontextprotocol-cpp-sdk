@@ -138,3 +138,9 @@ mcp_discover_tests(mcp-dpop-wif-tests)
 add_executable(mcp-oauth-recovery-tests OAuthRecoveryTests.cpp)
 target_link_libraries(mcp-oauth-recovery-tests PRIVATE mcp-core mcp-client mcp-http mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-oauth-recovery-tests)
+
+add_executable(mcp-parallel-wiring-tests ParallelWiringTests.cpp)
+target_link_libraries(mcp-parallel-wiring-tests PRIVATE
+    mcp-core mcp-client mcp-server mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-parallel-wiring-tests)
+
