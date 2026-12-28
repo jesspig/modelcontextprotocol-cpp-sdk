@@ -30,7 +30,7 @@ esac
 CONFORMANCE_PKG="@modelcontextprotocol/conformance@0.2.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="${MCP_CONFORMANCE_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || (cd "${SCRIPT_DIR}/.." && pwd))}"
 cd "${REPO_ROOT}"
 
 BIN_DIR="build/${BUILD_PRESET}/examples/conformance"
@@ -61,6 +61,42 @@ resolve_binary() {
 
 run_referee() {
     npx -y "${CONFORMANCE_PKG}" "$@"
+}
+
+check_baseline_growth() {
+    local old_file="$1" new_file="$2"
+    local -A old_entries=()
+    local current="server" line trimmed id key
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        case "$trimmed" in
+            server:*) current="server" ;;
+            client:*) current="client" ;;
+            -*)
+                id="${trimmed#- }"
+                id="${id#"${id%%[![:space:]]*}"}"
+                if [[ -n "$id" ]]; then old_entries["${current}:${id}"]=1; fi
+                ;;
+        esac
+    done < "$old_file"
+    current="server"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        case "$trimmed" in
+            server:*) current="server" ;;
+            client:*) current="client" ;;
+            -*)
+                id="${trimmed#- }"
+                id="${id#"${id%%[![:space:]]*}"}"
+                key="${current}:${id}"
+                if [[ -n "$id" && -z "${old_entries[$key]+x}" ]]; then
+                    echo "BLOCKED: baseline grew with $key" >&2
+                    return 1
+                fi
+                ;;
+        esac
+    done < "$new_file"
+    echo "OK: no new baseline entries"
 }
 
 case "${MODE}" in
@@ -153,8 +189,15 @@ client)
             "$@"
     fi
     ;;
+baseline-check)
+    if [[ $# -lt 2 ]]; then
+        echo "Usage: $0 baseline-check <old.yaml> <new.yaml>" >&2
+        exit 2
+    fi
+    check_baseline_growth "$1" "$2"
+    ;;
 *)
-    echo "Usage: $0 [server|client] [extra conformance args...]"
+    echo "Usage: $0 [server|client|baseline-check] [extra conformance args...]"
     exit 1
     ;;
 esac
