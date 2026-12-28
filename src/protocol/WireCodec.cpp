@@ -239,7 +239,7 @@ public:
         }
         static const std::unordered_set<std::string_view> kListMethods = {
             "tools/list", "resources/list", "resources/templates/list",
-            "prompts/list", "skills/list",
+            "prompts/list", "skills/list", "server/extensions/list",
         };
         if (kListMethods.count(method) > 0) {
             auto* rt = raw.Find(detail::kResultType);
