@@ -6,6 +6,8 @@
 #include <mcp/JsonValue.hpp>
 #include <mcp/McpError.hpp>
 
+#include <algorithm>
+
 #if defined(MCP_HAVE_OPENSSL)
 #define MCP_DPOP_HAVE_OPENSSL 1
 #endif

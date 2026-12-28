@@ -1587,8 +1587,6 @@ std::string GetHeader(const detail::net::HttpResponseInfo& resp,
 namespace {
 
 constexpr int kHttpRequestTimeoutSeconds = 30;
-constexpr std::chrono::milliseconds kStreamableHttpPosixConnectWait(5000);
-constexpr std::chrono::milliseconds kStreamableHttpPosixCloseWait(5000);
 
 struct ListenAbort {};
 
@@ -1974,7 +1972,7 @@ private:
                         headers["Mcp-Name"] = McpHeaderValue(n->second);
                     else if (auto u = obj.find("uri"); u != obj.end() && u->second.IsString())
                         headers["Mcp-Name"] = McpHeaderValue(u->second);
-                    if (auto* meta = obj.find("_meta");
+                    if (auto meta = obj.find("_meta");
                         meta != obj.end() && meta->second.IsObject()) {
                         if (auto* v = meta->second.Find("traceparent");
                             v && v->IsString() && detail::IsValidTraceparent(v->GetString()))
