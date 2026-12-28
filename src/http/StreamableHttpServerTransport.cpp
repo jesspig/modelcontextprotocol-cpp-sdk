@@ -16,6 +16,7 @@
 #include <detail/JsonFields.hpp>
 
 #include "McpParamHeaders.hpp"
+#include <mcp/detail/TraceContext.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1410,6 +1411,35 @@ void StreamableHttpServerTransport::HandlePost(
     }
     if (mcp_name.has_value()) {
         resp.headers["mcp-name"] = mcp_name.value();
+    }
+
+    const auto trace_header = [&](std::string_view name,
+                                  bool (*valid)(std::string_view))
+        -> std::optional<std::string> {
+        auto value = GetMcpHeader(req, name);
+        if (!value || !valid(*value)) return std::nullopt;
+        resp.headers[std::string(name)] = *value;
+        return value;
+    };
+    const auto traceparent = trace_header("traceparent", detail::IsValidTraceparent);
+    const auto tracestate = trace_header("tracestate", detail::IsValidTracestate);
+    const auto baggage = trace_header("baggage", detail::IsValidBaggage);
+    const auto inject_trace_meta = [&](JsonValue& meta) {
+        if (traceparent && !meta.Contains(detail::kTraceparent))
+            meta[detail::kTraceparent] = JsonValue(*traceparent);
+        if (tracestate && !meta.Contains(detail::kTracestate))
+            meta[detail::kTracestate] = JsonValue(*tracestate);
+        if (baggage && !meta.Contains(detail::kBaggage))
+            meta[detail::kBaggage] = JsonValue(*baggage);
+    };
+    if (traceparent || tracestate || baggage) {
+        if (auto* req_ptr = std::get_if<JsonRpcRequest>(&msg)) {
+            if (!req_ptr->meta) req_ptr->meta = JsonValue(JsonValue::object_tag);
+            inject_trace_meta(*req_ptr->meta);
+        } else if (auto* notif = std::get_if<JsonRpcNotification>(&msg)) {
+            if (!notif->meta) notif->meta = JsonValue(JsonValue::object_tag);
+            inject_trace_meta(*notif->meta);
+        }
     }
 
     if (auto* req_ptr = std::get_if<JsonRpcRequest>(&msg)) {

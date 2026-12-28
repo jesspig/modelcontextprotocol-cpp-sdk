@@ -15,7 +15,7 @@ resource: include/mcp/SpanHooks.hpp
 
 - `SpanKind::ServerRequest` 表示入站请求处理；`TransportReceive` 和 `TransportSend` 分别表示消息接收与发送。
 - `SpanPhase::Begin` 与 `End` 按 `(kind, request_id)` 配对；结束事件的 `failed` 标记反映拒绝、异常或传输失败。
-- `SpanEvent` 携带 name、method、request_id，以及可选 `traceparent`、`tracestate`、`baggage`。服务端请求事件从入站 `_meta` 复制这些 trace context——Begin 与 End 携带同一份（End 经请求 `_meta` 原样回填，拒绝路径亦然）；拒绝、异常或传输失败的 End 置 `failed=true`，Begin 恒 `failed=false`。
+- `SpanEvent` 携带 name、method、request_id，以及可选 `traceparent`、`tracestate`、`baggage`。服务端请求事件从入站 `_meta` 或 HTTP W3C 头复制通过 W3C 格式校验的 trace context——Begin 与 End 携带同一份（End 经请求 `_meta` 原样回填，拒绝路径亦然）；非法 trace 上下文一律忽略而不中断业务请求；拒绝、异常或传输失败的 End 置 `failed=true`，Begin 恒 `failed=false`。
 
 ## 接入与线程约束
 
@@ -36,7 +36,8 @@ resource: include/mcp/SpanHooks.hpp
 ## OTel 差异说明
 
 - 本 SDK 默认不引入 OpenTelemetry 依赖：可观测只经同步 `SpanHandler` 钩子外发，span 的创建、上报与采样由调用方在外部完成（取事件中的 W3C `traceparent`、`tracestate`、`baggage` 桥接）。
-- 与 OTel 原生对端的互操作点仅为 `_meta` 明文字段：出站请求的追踪字段仅在 `RequestMeta` 显式设置时才序列化；入站追踪字段只复制到 span 事件，不做解析、校验或自动续接。
+- 与 OTel 原生对端的互操作点为 `_meta` 明文字段与 HTTP W3C 头：`include/mcp/detail/TraceContext.hpp` 按 W3C Trace Context / Baggage 格式校验 `traceparent`（55 字节 version 00 或更高版本的 32 位 trace-id/16 位 parent-id/2 位 flags，拒绝全零 id）、`tracestate`（键小写、至多 32 项 512 字节）与 `baggage`（token 键、至多 64 项 8192 字节）；不合法的值在序列化、反序列化、span 事件与 HTTP 头双向忽略，业务请求不受影响（B 类行为收紧：旧行为原样透传任意字符串，新行为仅透传合法 W3C 值，调用方应改用合法 `traceparent`）。
+- HTTP 双向桥接（SEP-2028 方向）：客户端把合法 `params._meta` 追踪键注入出站 `traceparent`/`tracestate`/`baggage` 头；服务端把入站同名头注入缺失的 `_meta` 并在响应回显同一合法值；`initialize` 的 `serverInfo`/`clientInfo`（含 SEP-973 `icons`/`websiteUrl`）与上述 trace context 独立透传，供外部把 span 关联到实现元数据。
 
 ## 相关页面
 

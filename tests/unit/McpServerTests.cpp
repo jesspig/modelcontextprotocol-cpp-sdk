@@ -4842,7 +4842,7 @@ TEST(McpServerTest, MetaReachesHandler) {
     caps.roots = RootsCapability{};
     meta.client_capabilities = caps;
     meta.client_info = Implementation{"meta-client", "9.9"};
-    meta.traceparent = std::string("00-abc-def-01");
+    meta.traceparent = std::string("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
 
     CallToolRequestParams params;
     params.name = "meta_probe";
@@ -4867,7 +4867,7 @@ TEST(McpServerTest, MetaReachesHandler) {
     ASSERT_TRUE(got.client_info.has_value());
     EXPECT_EQ(got.client_info->name, "meta-client");
     ASSERT_TRUE(got.traceparent.has_value());
-    EXPECT_EQ(*got.traceparent, "00-abc-def-01");
+    EXPECT_EQ(*got.traceparent, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
 
     server->Close();
     client->Close();
