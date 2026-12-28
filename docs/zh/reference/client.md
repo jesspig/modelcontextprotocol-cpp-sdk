@@ -200,6 +200,25 @@
 需要严格单请求超时或拿 `ErrorData` 时，用 `SendRequest(method, params, RequestOptions{...})` 句柄重载；typed 方法的超时语义按上表固定，无法由 `RequestOptions::timeout` 覆盖。
 :::
 
+## OAuth 安全边界（`OAuthClientProvider`）
+
+`OAuthClientProvider`（`include/mcp/client/auth/OAuthClientProvider.hpp`）默认失败关闭，核心安全语义如下：
+
+- **发现与发行方**：PRM-first（RFC 9728）要求 `resource` 与配置资源标识逐字相等；AS 元数据经 issuer 锚定（跨进程持久化）、同源/origin 白名单、HTTPS 端点与逐跳重定向/DNS/地址策略校验；关闭 TLS 时 PKCE 随机源与 SHA-256 仍为内置实现。
+- **PKCE 与授权响应**：`require_pkce_metadata=true`、`require_iss_when_advertised=true`；授权 URL 必带 S256 challenge 与随机 `state`，回调须原样返回 `state`；AS 广告 `authorization_response_iss_parameter_supported` 时 `iss` 必须存在且与元数据 issuer 完全相等（含错误响应，SEP-2468）；token/refresh 响应 `iss` 存在即校验。
+- **资源与受众（RFC 8707）**：`ResolveResourceIndicator()` 注入授权 URL 与全部令牌请求，缓存 `resource` 与当前指示符失配即视为无有效 token；服务端 audience 门失配走 401 `invalid_token`，scope 缺口走 403 `insufficient_scope`。
+- **刷新与提权**：`refresh_mutex_`/`refresh_cv_` single-flight 合并并发刷新，同线程重入直接返回；`invalid_grant`/`invalid_client` 清令牌回落授权码流，瞬时失败保留缓存；`StepUpAuthorization` 合并 scope 后重走授权。
+- **凭据与日志**：`client_secret` 统一经 `ResolveClientSecret()` 解析，DCR secret 单一入口并 `SecureClear` 清零；日志与异常不回显凭据、授权错误码或回调 URL。
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `AuthorizationCodeResult::error` | `std::optional<std::string>` | `nullopt` | 授权错误响应码；在 `state` 与 `iss` 校验之后拒绝，绝不进入令牌交换 |
+| `OAuthClientOptions::request_offline_access` | `std::optional<bool>` | `nullopt` | `true` 且 AS `scopes_supported` 含 `offline_access` 时追加该 scope，并使 DCR `grant_types` 声明 `refresh_token`（SEP-2207）；`nullopt` 等价旧行为 |
+| `require_iss_when_advertised` / `require_pkce_metadata` | `bool` | `true` | 授权响应 iss 与 PKCE S256 元数据强制校验；仅兼容旧流程时显式关闭 |
+| `allow_legacy_metadata_fallback` | `bool` | `false` | 默认发现失败即失败关闭；显式开启才回退直连/OIDC 发现 |
+
+负例守护见 `tests/unit/OAuthTests.cpp`（issuer 不匹配、audience 失配、缺 PKCE 元数据、刷新失败、授权错误响应与离线访问条件追加）。
+
 ## 技能校验辅助函数
 
 公开自由函数，供客户端在采纳技能前后做一致性核验，全部声明在 `include/mcp/client/SkillVerify.hpp`：
