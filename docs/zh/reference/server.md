@@ -182,6 +182,10 @@
 
 全部字段声明在 `include/mcp/server/ServerOptions.hpp`，构造期生效点与各处读取点在 `src/server/McpServer.cpp`。
 
+### 类型化中间件（A 类 additive，默认空操作）
+
+`include/mcp/ext/Middleware.hpp` 提供 `MiddlewareContext`、`MiddlewareResult`、`ServerMiddleware`、`ClientMiddleware` 与 `MiddlewareChain`（别名 `ServerMiddlewareChain`/`ClientMiddlewareChain`），对请求/响应/通知/错误四阶段支持 inspect、modify、reject；拒绝默认抛 `McpError(McpErrorCode::HandlerError, reason)`，可指定标准协议错误码。`FilterPipeline` 与 `McpServer/McpClient::Create` 签名和行为不变；通过 `ExecuteThrough` 桥接时顺序固定为「既有 `FilterPipeline` → 新中间件链」，空链即透传。拦截、改写与审计示例见 `docs/snippets/use-typed-middleware.cpp`；本 API 属本 SDK 公开扩展点，非官方核心稳定性承诺。
+
 ## 能力推导规则
 
 能力没有赋值入口，全部由注册状态与开关推导（每次注册后重跑，推导函数与调用点都在 `src/server/McpServer.cpp`）：

@@ -1,0 +1,109 @@
+#include <mcp/ext/Middleware.hpp>
+
+#include <utility>
+
+namespace mcp {
+namespace ext {
+
+MiddlewareContext MiddlewareContext::FromMessage(const JsonRpcMessage& message,
+                                                  std::string_view principal,
+                                                  std::string_view protocol_version) {
+    MiddlewareContext context;
+    context.message = message;
+    context.principal = std::string(principal);
+    context.protocol_version = std::string(protocol_version);
+    if (const auto* request = AsRequest(message)) {
+        context.phase = MiddlewarePhase::kRequest;
+        context.method = request->method;
+    } else if (const auto* notification = AsNotification(message)) {
+        context.phase = MiddlewarePhase::kNotification;
+        context.method = notification->method;
+    } else if (IsResponse(message)) {
+        context.phase = MiddlewarePhase::kResponse;
+    } else {
+        context.phase = MiddlewarePhase::kError;
+    }
+    return context;
+}
+
+MiddlewareResult MiddlewareResult::Continue() {
+    return MiddlewareResult{MiddlewareAction::kContinue, {}, std::nullopt, {}};
+}
+
+MiddlewareResult MiddlewareResult::Inspect(const JsonRpcMessage& message) {
+    return MiddlewareResult{MiddlewareAction::kInspect, message, std::nullopt, {}};
+}
+
+MiddlewareResult MiddlewareResult::Modify(JsonRpcMessage message) {
+    return MiddlewareResult{MiddlewareAction::kModify, std::move(message), std::nullopt, {}};
+}
+
+MiddlewareResult MiddlewareResult::Reject(std::string reason, McpErrorCode code) {
+    return MiddlewareResult{MiddlewareAction::kReject, {},
+        McpError(code, reason), std::move(reason)};
+}
+
+void MiddlewareChain::AddServer(ServerMiddleware middleware) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    middlewares_.push_back(std::move(middleware));
+}
+
+void MiddlewareChain::AddClient(ClientMiddleware middleware) {
+    AddServer(std::move(middleware));
+}
+
+size_t MiddlewareChain::Size() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return middlewares_.size();
+}
+
+MiddlewareResult MiddlewareChain::Run(const MiddlewareContext& context,
+                                      std::function<void(const JsonRpcMessage&)> final_handler) const {
+    std::vector<MiddlewareHandler> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        snapshot = middlewares_;
+    }
+    MiddlewareContext current = context;
+    bool modified = false;
+    for (const auto& middleware : snapshot) {
+        if (!middleware) continue;
+        const MiddlewareResult result = middleware(current);
+        switch (result.action) {
+            case MiddlewareAction::kContinue:
+            case MiddlewareAction::kInspect:
+                break;
+            case MiddlewareAction::kModify:
+                current.message = result.message;
+                modified = true;
+                break;
+            case MiddlewareAction::kReject:
+                throw result.error.value_or(McpError(
+                    McpErrorCode::HandlerError,
+                    result.reason.empty() ? "rejected by middleware" : result.reason));
+        }
+    }
+    if (final_handler) final_handler(current.message);
+    return MiddlewareResult{modified ? MiddlewareAction::kModify : MiddlewareAction::kContinue,
+                            current.message, std::nullopt, {}};
+}
+
+JsonRpcMessage MiddlewareChain::ExecuteThrough(
+    FilterPipeline& legacy,
+    const JsonRpcMessage& message,
+    std::function<void(const JsonRpcMessage&)> final_handler) const {
+    JsonRpcMessage result = message;
+    bool captured = false;
+    legacy.Execute(message, [&](const JsonRpcMessage& after_legacy) {
+        (void)Run(MiddlewareContext::FromMessage(after_legacy),
+            [&](const JsonRpcMessage& after_middleware) {
+                result = after_middleware;
+                captured = true;
+                if (final_handler) final_handler(after_middleware);
+            });
+    });
+    return captured ? result : message;
+}
+
+} // namespace ext
+} // namespace mcp
