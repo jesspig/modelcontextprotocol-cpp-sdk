@@ -2,6 +2,7 @@
 
 #include <mcp/McpError.hpp>
 #include <mcp/ProtocolVersion.hpp>
+#include <mcp/ext/AppsExtension.hpp>
 
 #include <string>
 #include <utility>

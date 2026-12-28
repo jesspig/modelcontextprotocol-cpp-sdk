@@ -1,6 +1,7 @@
 #include <mcp/client/auth/OAuthFlowClient.hpp>
 
 #include <mcp/McpError.hpp>
+#include <mcp/client/auth/FileOAuthStore.hpp>
 
 #include <algorithm>
 #include <cctype>

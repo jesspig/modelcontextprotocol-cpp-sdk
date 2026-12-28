@@ -161,7 +161,7 @@ jobs:
           submodules: true
 
       - name: Configure
-        run: cmake --preset debug -DMCP_WERROR=ON -DMCP_BUILD_UNITY=OFF -DMCP_WITH_OPENSSL=OFF
+        run: cmake --preset debug -DMCP_WERROR=ON -DMCP_UNITY_BUILD=OFF -DMCP_WITH_OPENSSL=OFF
 
       - name: Build
         run: cmake --build --preset debug

@@ -325,8 +325,6 @@ namespace {
 
 constexpr DWORD kHttpTimeoutMs = 30000;
 constexpr DWORD kStreamReadSliceMs = 1000;
-constexpr std::chrono::milliseconds kStreamableHttpWinConnectWait(5000);
-constexpr std::chrono::milliseconds kStreamableHttpWinCloseWait(5000);
 
 std::wstring ToWideStr(const std::string& s) {
     if (s.empty()) return {};

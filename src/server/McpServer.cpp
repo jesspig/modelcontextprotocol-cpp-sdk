@@ -542,8 +542,6 @@ CallToolResult MakeToolIsErrorResult(std::string text) {
     return result;
 }
 
-constexpr int64_t kFileInputMaxBytes = 8 * 1024 * 1024;
-constexpr int64_t kFileInputInlineMaxBytes = 256 * 1024;
 constexpr std::size_t kMaxFileInputRoots = 64;
 
 bool HasFileInputPrefix(std::string_view s, std::string_view prefix) {

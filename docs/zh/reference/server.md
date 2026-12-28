@@ -241,7 +241,7 @@
 
 ## 内部符号（非用户 API，勿当接口引用）
 
-- `ElicitationInputRequired`、`ToolExecutionFailureMessage`、`IsValidToolName`、`IsSkillEntryUri`、`kElicitTimeout`（600s）、`kFileInputMaxBytes`（8MB）均为 `src/server/McpServer.cpp` 匿名 namespace 内的实现细节，未从头文件导出。
+- `ElicitationInputRequired`、`ToolExecutionFailureMessage`、`IsValidToolName`、`IsSkillEntryUri`、`kElicitTimeout`（600s）均为 `src/server/McpServer.cpp` 匿名 namespace 内的实现细节，未从头文件导出。
 - `detail::MintRequestState` / `detail::VerifyRequestState` / `detail::DecodeRequestStatePayload`（`include/mcp/server/RequestState.hpp`）是 `mcp::detail` 的内部 HMAC/base64url 工具，用户侧只需配置 `request_state_key`/`request_state_verifier`。
 - `McpServer` 的 `Wire*`、`Handle*`、`EffectiveSessionId`、`ClientCapabilitiesFor` 等为私有成员函数（见 `include/mcp/server/McpServer.hpp`），不可作为公共契约引用。
 - `ResolveToolParamAnnotations` 虽是公开方法，返回值却是 `std::vector<detail::McpParamAnnotation>`，属高级用法，常规注册无需触碰。

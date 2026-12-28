@@ -241,7 +241,7 @@ Based on the synchronous path in `src/server/McpServer.cpp` (no `task_store`, or
 
 ## Internal symbols (not user API — never cite them as interface)
 
-- `ElicitationInputRequired`, `ToolExecutionFailureMessage`, `IsValidToolName`, `IsSkillEntryUri`, `kElicitTimeout` (600s) and `kFileInputMaxBytes` (8MB) live in the anonymous namespace of `src/server/McpServer.cpp` and are exported by no header.
+- `ElicitationInputRequired`, `ToolExecutionFailureMessage`, `IsValidToolName`, `IsSkillEntryUri`, `kElicitTimeout` (600s) live in the anonymous namespace of `src/server/McpServer.cpp` and are exported by no header.
 - `detail::MintRequestState` / `detail::VerifyRequestState` / `detail::DecodeRequestStatePayload` (`include/mcp/server/RequestState.hpp`) are internal `mcp::detail` HMAC/base64url helpers; users only configure `request_state_key`/`request_state_verifier`.
 - The `Wire*`, `Handle*`, `EffectiveSessionId` and `ClientCapabilitiesFor` members of `McpServer` are private (see `include/mcp/server/McpServer.hpp`) and are not part of any public contract.
 - `ResolveToolParamAnnotations` is a public method but returns `std::vector<detail::McpParamAnnotation>`; it is an advanced facility that ordinary registrations never need.
