@@ -19,8 +19,8 @@ namespace events {
 
 namespace {
 
-void ThrowEventError(int32_t code, std::string message,
-                     std::optional<JsonValue> data = std::nullopt) {
+[[noreturn]] void ThrowEventError(int32_t code, std::string message,
+                                  std::optional<JsonValue> data = std::nullopt) {
     throw McpError(static_cast<McpErrorCode>(code), std::move(message), std::move(data));
 }
 

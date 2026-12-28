@@ -787,6 +787,7 @@ TEST(WebSocketClientTest, TotalHandshakeDeadlineCoversResponseWait) {
         ASSERT_EQ(error_future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
         EXPECT_NE(error_future.get().find("timed out"), std::string::npos);
         EXPECT_EQ(client.State(), net::WebSocketClient::HandshakeState::Closed);
+        EXPECT_TRUE(WaitFor([&] { return close_count.load() == 1; }));
         EXPECT_EQ(close_count.load(), 1);
     });
 }
