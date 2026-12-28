@@ -23,6 +23,7 @@ resource: include/mcp/Log.hpp
 - `mcp::GetLogHandler()`：获取当前回调（无则空 callable）。
 - `LogRecord` 结构化记录字段：`level`、`tag`、`message`、`file`、`line`、`context`（`LogContext*`，含 request_id/session_id/peer/method，可能为空）。`MCP_LOG_CTX` 会填充 `context`。
 - 用户设置钩子后，日志**仅走钩子、不再写 stderr**（由用户完全掌控落点）；不设钩子时与历史逐字节一致（仅 `stderr`、受 `MCP_LOG_LEVEL` 控制）。
+- 日志消息按 UTF-8 字节边界截断至 `detail::kMaxLogMessageBytes = 4096`（`include/mcp/Log.hpp` 的 `detail::TruncateUtf8`），不切碎多字节字符；`LogWrite` 的 handler/stderr 与 `LogMessage` 的 handler/stderr 均受此护栏，默认 `Off` 语义不变，不打印凭据或令牌。
 
 ## 线程安全约束
 

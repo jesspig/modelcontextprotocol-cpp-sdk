@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -48,6 +49,18 @@ struct LogState {
     std::atomic<bool> has_handler{false};
     std::atomic<LogLevel> level{LogLevel::Off};
 };
+
+inline constexpr std::size_t kMaxLogMessageBytes = 4096;
+
+inline std::string_view TruncateUtf8(
+    std::string_view value, std::size_t limit = kMaxLogMessageBytes)
+{
+    if (value.size() <= limit) return value;
+    std::size_t end = limit;
+    while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0) == 0x80)
+        --end;
+    return value.substr(0, end);
+}
 
 inline LogState& GetLogState() {
     static LogState s;
@@ -104,6 +117,7 @@ inline void SetLogLevel(LogLevel level) {
 inline void LogWrite(LogLevel level, std::string_view tag, std::string_view message) {
     if (static_cast<int>(level) > static_cast<int>(GetLogLevel())) return;
 
+    message = detail::TruncateUtf8(message);
     LogRecord rec{level, tag, message, nullptr, 0, nullptr};
 
     if (detail::GetLogState().has_handler.load(std::memory_order_acquire)) {
@@ -135,7 +149,8 @@ inline void LogWrite(LogLevel level, std::string_view tag, std::string_view mess
 inline void LogMessage(LogLevel level, const char* file, int line, const LogContext& ctx, const std::string& msg) {
     if (static_cast<int>(level) > static_cast<int>(GetLogLevel())) return;
 
-    LogRecord rec{level, {}, msg, file, line, &ctx};
+    const std::string bounded_msg(detail::TruncateUtf8(msg));
+    LogRecord rec{level, {}, bounded_msg, file, line, &ctx};
 
     if (detail::GetLogState().has_handler.load(std::memory_order_acquire)) {
         std::function<void(const LogRecord&)> local;
@@ -164,8 +179,10 @@ inline void LogMessage(LogLevel level, const char* file, int line, const LogCont
         ctx_str += " [peer=" + ctx.peer + "]";
 
     auto ts = detail::FormatLogTimestamp();
-    std::fprintf(stderr, "[MCP][%s]%s %s:%d %s\n", ts.c_str(),
-        ctx_str.c_str(), file, line, msg.c_str());
+    const auto bounded_ctx = detail::TruncateUtf8(ctx_str);
+    std::fprintf(stderr, "[MCP][%s]%.*s %s:%d %s\n", ts.c_str(),
+        static_cast<int>(bounded_ctx.size()), bounded_ctx.data(),
+        file, line, bounded_msg.c_str());
 }
 
 } // namespace mcp

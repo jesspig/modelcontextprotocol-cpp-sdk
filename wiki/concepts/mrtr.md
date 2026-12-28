@@ -17,7 +17,7 @@ resource: include/mcp/McpTypes.hpp
 - `inputRequests` 的线上结构为「服务端键 → `{method, params}`」，序列化与反序列化均逐项校验 `method` 为非空字符串、`params` 为对象，畸形项直接抛 `InvalidParams`（[McpTypesResults.cpp](../../src/core/McpTypesResults.cpp)）
 - `inputResponses` 的值是**裸结果**：elicitation 为 `{action, content}`、sampling 为 `{role, content, model, stopReason}`、roots 为 `{roots}`，均不带 `resultType`/`meta` 信封（`MakeInputResponseFromElicitResult`/`MakeInputResponseFromCreateMessageResult`/`MakeInputResponseFromListRootsResult`，[McpTypesParams.cpp](../../src/core/McpTypesParams.cpp)）
 - `ElicitResultTyped<T>` 模板：`action` 默认 `"cancel"`，`is_accepted()` 判 `"accept"`
-- `ElicitRequestParams` 双模式：`mode` 默认 `"form"`（wire 不写新字段，向后兼容）；`mode=="url"`（SEP-1034）携带 `url`，legacy 另带 `elicitationId`，modern 由 MRTR 完成往返、客户端不再要求 `elicitationId`；`ElicitResult` wire 键 `action` + `content`（原 `values` 已修正，对齐规范与官方服务器）
+- `ElicitRequestParams` 双模式：`mode` 默认 `"form"`（wire 不写新字段，向后兼容）；`mode=="url"`（SEP-1034）携带 `url`，legacy 另带 `elicitationId`，modern 由 MRTR 完成往返、客户端不再要求 `elicitationId`；`ElicitResult` wire 键 `action` + `content`（原 `values` 已修正，对齐规范与官方服务器）；`SerializeElicitResult`/`DeserializeElicitResult` 双向限制 `content` 中每个多选数组至多 1000 项，超限抛 `InvalidParams` 且不回显选项值
 
 ## 客户端（[/classes/mcp-client.md](../classes/mcp-client.md)）
 
