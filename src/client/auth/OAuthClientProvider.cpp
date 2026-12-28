@@ -1059,7 +1059,8 @@ bool OAuthClientProvider::RegisterClient() {
         : std::string_view{options_.application_type};
     auto info = ClientRegistrationInfo::RegisterWithPolicy(
         *meta->registration_endpoint,
-        options_.redirect_uri, "mcp-cpp-client", application_type, network_policy_);
+        options_.redirect_uri, "mcp-cpp-client", application_type, network_policy_,
+        options_.request_offline_access.value_or(false));
     if (!info) return false;
     if (info->client_secret) RememberClientSecret(*info->client_secret);
     std::lock_guard<std::recursive_mutex> lock(state_mutex_);
@@ -1084,7 +1085,13 @@ bool OAuthClientProvider::StartAuthorizationFlow() {
     auth_url += "&code_challenge=" + code_challenge;
     auth_url += "&code_challenge_method=S256";
     auth_url += "&state=" + UrlEncode(state);
-    const auto scopes = ResolveScopes();
+    auto scopes = ResolveScopes();
+    if (options_.request_offline_access.value_or(false) &&
+        std::find(meta->scopes_supported.begin(), meta->scopes_supported.end(),
+            "offline_access") != meta->scopes_supported.end() &&
+        std::find(scopes.begin(), scopes.end(), "offline_access") == scopes.end()) {
+        scopes.push_back("offline_access");
+    }
     if (!scopes.empty()) {
         std::string scope_str;
         for (auto& s : scopes) {
@@ -1103,6 +1110,10 @@ bool OAuthClientProvider::StartAuthorizationFlow() {
     if (!callback_result) return false;
     if (callback_result->state != state) return false;
     if (!ValidateAuthorizationResponseIssuer(callback_result->iss)) return false;
+    if (callback_result->error && !callback_result->error->empty()) {
+        MCP_LOG(Error, "OAuth authorization response returned an error");
+        return false;
+    }
 
     return ExchangeCodeForToken(callback_result->code, code_verifier);
 }
@@ -1635,7 +1646,8 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
     std::string_view redirect_uri,
     std::string_view client_name,
     std::string_view application_type,
-    std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy)
+    std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy,
+    bool declare_refresh_token_grant)
 {
     if (!IsSecureEndpointUrl(registration_endpoint)) {
         MCP_LOG(Error, "OAuth registration endpoint rejected: https is required "
@@ -1653,6 +1665,12 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
     obj["client_name"] = JsonValue(std::string(client_name));
     obj["application_type"] = JsonValue(
         std::string(application_type.empty() ? "native" : application_type));
+    if (declare_refresh_token_grant) {
+        JsonValue::Array grants;
+        grants.push_back(JsonValue(std::string("authorization_code")));
+        grants.push_back(JsonValue(std::string("refresh_token")));
+        obj["grant_types"] = JsonValue(std::move(grants));
+    }
 
     auto body = JsonValue(std::move(obj)).Dump();
 

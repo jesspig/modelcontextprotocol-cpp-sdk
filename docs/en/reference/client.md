@@ -200,6 +200,25 @@ All of these decisions are implemented in `src/client/McpClient.cpp`.
 For a strict single-request timeout, or to obtain `ErrorData`, use the `SendRequest(method, params, RequestOptions{...})` handle overload; the typed methods' timeout semantics are fixed per the table above and cannot be overridden through `RequestOptions::timeout`.
 :::
 
+## OAuth security boundaries (`OAuthClientProvider`)
+
+`OAuthClientProvider` (`include/mcp/client/auth/OAuthClientProvider.hpp`) fails closed by default, with the following security semantics:
+
+- **Discovery and issuer**: PRM-first (RFC 9728) requires `resource` to match the configured resource identifier verbatim; AS metadata is checked against the persisted issuer anchor, origin allowlist, HTTPS endpoint policy, and per-hop redirect/DNS/address policy; PKCE entropy and SHA-256 stay built in even when TLS is disabled.
+- **PKCE and authorization response**: `require_pkce_metadata=true` and `require_iss_when_advertised=true`; the authorization URL always carries an S256 challenge and random `state`, which the callback must return verbatim; when the AS advertises `authorization_response_iss_parameter_supported`, `iss` must be present and equal to the metadata issuer verbatim (including error responses, SEP-2468); token/refresh responses validate `iss` whenever present.
+- **Resource and audience (RFC 8707)**: `ResolveResourceIndicator()` feeds the authorization URL and every token request; a cached `resource` mismatch invalidates the token; server-side audience mismatch returns 401 `invalid_token` while a scope shortfall returns 403 `insufficient_scope`.
+- **Refresh and step-up**: `refresh_mutex_`/`refresh_cv_` coalesce concurrent refreshes via single-flight and let same-thread re-entry return directly; `invalid_grant`/`invalid_client` clears tokens and falls back to the authorization code flow, while transient failures keep cached tokens; `StepUpAuthorization` merges scopes and re-authorizes.
+- **Credentials and logs**: `client_secret` resolves exclusively through `ResolveClientSecret()`, DCR secrets use the same entry point and are wiped with `SecureClear`; logs and exceptions never echo credentials, authorization error codes, or the callback URL.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `AuthorizationCodeResult::error` | `std::optional<std::string>` | `nullopt` | Authorization error code; rejected after `state` and `iss` validation, never exchanged for a token |
+| `OAuthClientOptions::request_offline_access` | `std::optional<bool>` | `nullopt` | When `true` and the AS advertises `offline_access` in `scopes_supported`, appends that scope and declares `refresh_token` in DCR `grant_types` (SEP-2207); `nullopt` preserves the previous behaviour |
+| `require_iss_when_advertised` / `require_pkce_metadata` | `bool` | `true` | Enforces authorization-response `iss` and PKCE S256 metadata; disable explicitly only for legacy compatibility |
+| `allow_legacy_metadata_fallback` | `bool` | `false` | Discovery failure fails closed; opt in to fall back to direct/OIDC discovery |
+
+Negative-case coverage lives in `tests/unit/OAuthTests.cpp` (issuer mismatch, audience mismatch, missing PKCE metadata, refresh failure, authorization error response, and conditional `offline_access`).
+
 ## Skill verification helpers
 
 Public free functions for consistency checks before and after adopting a skill, all declared in `include/mcp/client/SkillVerify.hpp`:

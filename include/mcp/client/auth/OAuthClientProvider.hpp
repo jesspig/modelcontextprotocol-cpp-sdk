@@ -24,6 +24,7 @@ struct AuthorizationCodeResult {
     std::string code;
     std::string state;
     std::optional<std::string> iss;
+    std::optional<std::string> error;
 };
 
 struct OAuthClientOptions {
@@ -43,6 +44,7 @@ struct OAuthClientOptions {
     std::vector<std::string> allowed_authorization_server_origins;
     bool require_iss_when_advertised{true};
     bool require_pkce_metadata{true};
+    std::optional<bool> request_offline_access{std::nullopt};
     bool allow_legacy_metadata_fallback{false};
 
     std::function<void(std::string_view url)> authorization_redirect_handler;
