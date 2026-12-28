@@ -233,7 +233,8 @@ target_sources(mcp-client PRIVATE
     src/client/auth/OAuthClientProvider.cpp
     src/client/FileTokenCache.cpp
     src/client/auth/FileOAuthStore.cpp
-    src/client/auth/OAuthFlowClient.cpp)
+    src/client/auth/OAuthFlowClient.cpp
+    src/client/auth/Wif.cpp)
 target_link_libraries(mcp-client PUBLIC mcp-protocol mcp-ext)
 target_link_libraries(mcp-client PRIVATE
     $<BUILD_INTERFACE:ryml>
