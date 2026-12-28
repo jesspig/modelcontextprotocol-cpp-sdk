@@ -73,6 +73,10 @@ SEP-2640 技能扩展（扩展标识 `io.modelcontextprotocol/skills`，[Capabil
 
 分页与缓存完全复用既有策略：`ReadSkill` 把 `CacheableRequestOptions` 透传给 `GetSkill`/`ReadResource`，`ReadSkillDirectory` 透传给 `ReadDirectory`，键与 TTL 沿用原方法，不新增缓存实例。
 
+## Skills 目录来源（T-18）
+
+`include/mcp/ext/SkillsDirectory.hpp` 提供 `mcp[skills]` 等价目录来源枚举：`SkillsDirectorySource::Load(root, error_out)` 递归枚举 `<root>/<name>/SKILL.md` 与同目录协助文件，解析真实 YAML frontmatter（要求 `name` 与目录名一致、`description` 非空），逐文件以固定内置 SHA-256 计算 `sha256:` 摘要与字节数，按 `SkillsDirectoryOptions` 限制最大深度、单文件与总量及文件数。拒绝符号链接（含目录与文件）、绝对路径与 `..` 穿越、目录外文件；`VerifySkillDirectory` 按 manifest 重读文件并调用 `VerifyFileBytes`/`VerifyFrontmatterBytes`/`CheckSkillLimits` 校验摘要、大小与 frontmatter。内置 SHA-256 路径不依赖 OpenSSL，ON/OFF 双配置摘要一致（A 类新增；接线由 T-24 完成）。
+
 ## 相关页面
 
 - [/classes/mcp-server.md](../classes/mcp-server.md) — `RegisterSkill`/`SetSkillsDirectoryRead` 与三处理器
