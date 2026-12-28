@@ -161,6 +161,11 @@ bool OAuthFlowClient::StepUp(const std::vector<std::string>& required_scopes) {
     return EnsureProvider().StepUpAuthorization(missing);
 }
 
+OAuthRecoveryOutcome OAuthFlowClient::RecoverFromChallenge(
+    int status_code, std::string_view www_authenticate) {
+    return EnsureProvider().RecoverFromChallenge(status_code, www_authenticate);
+}
+
 std::string OAuthFlowClient::Redact(std::string_view text) {
     return RedactMarkers(text);
 }

@@ -1532,6 +1532,153 @@ bool OAuthClientProvider::HandleAuthChallenge(std::string_view www_authenticate)
 
 namespace {
 
+std::string RecoveryLower(std::string_view input) {
+    std::string out(input);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+std::string QuotedChallengeParam(std::string_view header, std::string_view key) {
+    const std::string lower = RecoveryLower(header);
+    const std::string needle = RecoveryLower(key) + "=";
+    size_t pos = 0;
+    while ((pos = lower.find(needle, pos)) != std::string::npos) {
+        if (pos > 0 && lower[pos - 1] != ' ' && lower[pos - 1] != ',') {
+            pos += needle.size();
+            continue;
+        }
+        size_t value = pos + needle.size();
+        while (value < lower.size() &&
+               (lower[value] == ' ' || lower[value] == '\t')) ++value;
+        if (value >= lower.size() || lower[value] != '"') {
+            pos += needle.size();
+            continue;
+        }
+        size_t end = lower.find('"', value + 1);
+        if (end == std::string::npos || end - value - 1 > 2048) return {};
+        return std::string(header.substr(value + 1, end - value - 1));
+    }
+    return {};
+}
+
+std::vector<std::string> ParseChallengeScopes(std::string_view text) {
+    std::vector<std::string> result;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+        size_t end = pos;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\t') ++end;
+        if (end > pos && end - pos <= 256)
+            result.emplace_back(text.substr(pos, end - pos));
+        pos = end;
+    }
+    return result;
+}
+
+} // namespace
+
+OAuthRecoveryOutcome OAuthClientProvider::RecoverFromChallenge(
+    int status_code, std::string_view www_authenticate)
+{
+    if (status_code != 401 && status_code != 403) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+    if (www_authenticate.size() > 4096) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+    const bool insufficient_scope = status_code == 403 ||
+        RecoveryLower(QuotedChallengeParam(www_authenticate, "error")) ==
+            "insufficient_scope";
+    if (status_code == 403 && !insufficient_scope) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+
+    auto after_wait = [this] {
+        auto tokens = token_cache_->GetTokens();
+        return OAuthRecoveryOutcome{
+            last_recovery_action_.load(),
+            tokens ? tokens->access_token : std::string{},
+            tokens ? tokens->scopes : std::vector<std::string>{}};
+    };
+    return RunSingleFlight<OAuthRecoveryOutcome>(
+        refresh_mutex_, refresh_cv_, refresh_in_flight_, refresh_owner_,
+        [this, status_code, insufficient_scope, header = std::string(www_authenticate)] {
+            return RecoverFromChallengeUncoalesced(
+                status_code, header, insufficient_scope);
+        },
+        after_wait, after_wait);
+}
+
+OAuthRecoveryOutcome OAuthClientProvider::RecoverFromChallengeUncoalesced(
+    int status_code, const std::string& www_authenticate, bool insufficient_scope)
+{
+    auto outcome = [this](OAuthRecoveryAction action) {
+        last_recovery_action_.store(action);
+        auto tokens = token_cache_->GetTokens();
+        return OAuthRecoveryOutcome{
+            action,
+            tokens ? tokens->access_token : std::string{},
+            tokens ? tokens->scopes : std::vector<std::string>{}};
+    };
+
+    try {
+        ValidateClientId();
+    } catch (...) {
+        return outcome(OAuthRecoveryAction::Rejected);
+    }
+    if (!QuotedChallengeParam(www_authenticate, "resource_metadata").empty()) {
+        if (!EnsureMetadata() || !HandleAuthChallenge(www_authenticate)) {
+            return outcome(OAuthRecoveryAction::Rejected);
+        }
+    }
+    if (status_code != 401 && status_code != 403) {
+        return outcome(OAuthRecoveryAction::Rejected);
+    }
+
+    if (insufficient_scope) {
+        auto required = ParseChallengeScopes(
+            QuotedChallengeParam(www_authenticate, "scope"));
+        if (required.empty()) return outcome(OAuthRecoveryAction::Rejected);
+        auto cached = token_cache_->GetTokens();
+        std::vector<std::string> missing;
+        for (const auto& scope : required) {
+            if (cached && std::find(cached->scopes.begin(), cached->scopes.end(),
+                    scope) != cached->scopes.end()) continue;
+            if (std::find(missing.begin(), missing.end(), scope) == missing.end())
+                missing.push_back(scope);
+        }
+        if (missing.empty()) return outcome(OAuthRecoveryAction::Rejected);
+        {
+            std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+            for (const auto& scope : missing) {
+                if (std::find(options_.scopes.begin(), options_.scopes.end(), scope)
+                    == options_.scopes.end()) {
+                    options_.scopes.push_back(scope);
+                }
+            }
+        }
+        return StartAuthorizationFlow()
+            ? outcome(OAuthRecoveryAction::StepUp)
+            : outcome(OAuthRecoveryAction::Rejected);
+    }
+
+    auto cached = token_cache_->GetTokens();
+    if (cached && !cached->refresh_token.empty()) {
+        auto refreshed = RefreshTokensInternal();
+        if (refreshed == RefreshOutcome::Refreshed)
+            return outcome(OAuthRecoveryAction::Refreshed);
+        if (refreshed == RefreshOutcome::TransientFailure)
+            return outcome(OAuthRecoveryAction::Failed);
+    }
+    return AuthenticateUncoalesced()
+        ? outcome(OAuthRecoveryAction::Reauthorized)
+        : outcome(OAuthRecoveryAction::Failed);
+}
+
+namespace {
+
 std::optional<JsonValue> FetchMetadataDocument(
     const std::string& url,
     const std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy>& policy) {
