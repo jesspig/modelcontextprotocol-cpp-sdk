@@ -13,6 +13,10 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 `OAuthClientProvider`（[OAuthClientProvider.cpp](../../src/client/auth/OAuthClientProvider.cpp)）——`GetAccessToken` 缓存命中路径**不持任何锁**；`GetAccessToken`、`Authenticate`、公开 `RefreshTokens` 三个入口共用一组 `refresh_mutex_` / `refresh_cv_` / `refresh_in_flight_` / `refresh_owner_` single-flight（通用 `RunSingleFlight`）：抢到标志的线程记录 owner 后释放锁执行实际工作（网络 I/O **不在锁内**），其余线程在条件变量上**有界等待**（30s），醒来后读最新令牌并按入口语义返回，不重复发请求；同线程重入（如 `token_update_handler` 回调里再调 `GetAccessToken`）直接读当前值而不等待，避免死锁；`SingleFlightGuard` 析构在正常与异常路径都清标志并 `notify_all`。`GetAccessToken` 刷新失败仍抛 `InternalError`，`Authenticate` / `RefreshTokens` 按 `RefreshOutcome` 区分 `invalid_grant` 与瞬时失败。metadata 与动态注册状态由 `state_mutex_`（`std::recursive_mutex`）保护，读取一律走快照；并发授权流由 `auth_flow_mutex_` 串行化，授权状态为局部变量。无 token_cache 时默认 `InMemoryTokenCache`。
 
+## DPoP 重放缓存与 WIF（T-21）
+
+`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后，超出容量时淘汰 `iat` 最旧条目，保证重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
+
 ## Batteries-included 客户端入口（T-20）
 
 `OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、access/refresh token 与 client_secret，日志不泄漏明文凭据。
