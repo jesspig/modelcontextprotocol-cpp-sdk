@@ -17,6 +17,10 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 `ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后，超出容量时淘汰 `iat` 最旧条目，保证重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
 
+## 过期会话恢复与 scope step-up 挑战（T-22）
+
+`OAuthClientProvider::RecoverFromChallenge(status_code, www_authenticate)` 与 `OAuthFlowClient` 同名委派（A 类纯新增，返回 `OAuthRecoveryOutcome{action, access_token, scopes}`）把 401 / 403+`insufficient_scope` 挑战转成确定性单飞恢复：先校验状态码与头长上限（4096），含 `resource_metadata=` 时先 `EnsureMetadata()` 加载 AS 元数据再 `HandleAuthChallenge` 同步 PRM 端点（避免挑战元数据覆盖 `code_challenge_methods_supported` 导致授权流失败），挑战与 issuer/allowlist 不符即 `Rejected` 且不改令牌；普通 401 走 `RefreshTokensInternal`（`Refreshed`），`invalid_grant` 或缺失 refresh_token 时仅回落一次 `AuthenticateUncoalesced`（`Reauthorized`），瞬时失败为 `Failed`，不循环退避；`insufficient_scope` 挑战解析 `scope=` 仅补缺失 scope 后走授权流（`StepUp`），回调拒绝或元数据不可用时为 `Rejected` 且保留原令牌，允许后续重试。整个恢复复用 `refresh_mutex_/`refresh_cv_` 单飞，其他线程有界等待（30s）并通过 `last_recovery_action_` 与缓存读取最新令牌，无并发重复授权。证据见 `.handoff/evidence/T-22/`（`OAuthRecoveryTest.*` 6/6 绿、conformance client-modern 451/9 与 T-11 基线逐项一致，scope-step-up 24/24、scope-retry-limit 12/12；9 项失败仍属本机无 OpenSSL 的 ES256/DPoP 环境限制）。
+
 ## Batteries-included 客户端入口（T-20）
 
 `OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、access/refresh token 与 client_secret，日志不泄漏明文凭据。

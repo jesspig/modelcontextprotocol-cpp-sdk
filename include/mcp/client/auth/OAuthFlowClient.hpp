@@ -18,6 +18,8 @@ public:
     [[nodiscard]] std::string GetAccessToken();
     [[nodiscard]] bool RefreshTokens();
     [[nodiscard]] bool StepUp(const std::vector<std::string>& required_scopes);
+    [[nodiscard]] OAuthRecoveryOutcome RecoverFromChallenge(
+        int status_code, std::string_view www_authenticate);
     [[nodiscard]] std::vector<std::string> MissingScopes(
         const std::vector<std::string>& required_scopes) const;
     [[nodiscard]] std::string RedactSecrets(std::string_view text) const;

@@ -7,6 +7,7 @@
 #include <mcp/transport/StreamableHttpClientTransport.hpp>
 #include <mcp/transport/detail/UrlSecurityPolicy.hpp>
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -57,6 +58,20 @@ struct OAuthClientOptions {
     bool allow_cross_origin_redirect{false};
 };
 
+enum class OAuthRecoveryAction {
+    Refreshed,
+    Reauthorized,
+    StepUp,
+    Rejected,
+    Failed,
+};
+
+struct OAuthRecoveryOutcome {
+    OAuthRecoveryAction action{OAuthRecoveryAction::Failed};
+    std::string access_token;
+    std::vector<std::string> scopes;
+};
+
 class OAuthClientProvider {
 public:
     explicit OAuthClientProvider(OAuthClientOptions options);
@@ -105,6 +120,9 @@ public:
 
     [[nodiscard]] bool HandleAuthChallenge(std::string_view www_authenticate);
 
+    [[nodiscard]] OAuthRecoveryOutcome RecoverFromChallenge(
+        int status_code, std::string_view www_authenticate);
+
 private:
     enum class RefreshOutcome {
         Refreshed,
@@ -143,6 +161,10 @@ private:
     bool ParseAndStoreTokenResponse(const JsonValue& json);
 
     RefreshOutcome RefreshTokensInternal();
+
+    OAuthRecoveryOutcome RecoverFromChallengeUncoalesced(
+        int status_code, const std::string& www_authenticate,
+        bool insufficient_scope);
 
     bool ValidateTokenIssuer(const JsonValue& response) const;
 
@@ -225,6 +247,8 @@ private:
     std::condition_variable refresh_cv_;
     bool refresh_in_flight_ = false;
     std::thread::id refresh_owner_;
+    std::atomic<OAuthRecoveryAction> last_recovery_action_{
+        OAuthRecoveryAction::Rejected};
 };
 
 namespace pkce {
