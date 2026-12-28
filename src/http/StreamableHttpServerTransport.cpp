@@ -1,4 +1,5 @@
 #include <mcp/detail/StringUtils.hpp>
+#include <mcp/detail/sha256.hpp>
 #include <mcp/transport/StreamableHttpServerTransport.hpp>
 #include <mcp/transport/detail/Limits.hpp>
 #include <mcp/ErrorCodes.hpp>
@@ -1571,9 +1572,23 @@ void StreamableHttpServerTransport::HandlePost(
         }
         if (IsEtagCacheEnabled()) {
             if (auto etag = ResultEtagValue(response)) {
-                resp.headers["etag"] = *etag;
+                bool is_private = true;
+                if (const auto* r = std::get_if<JsonRpcResponse>(&response)) {
+                    if (auto* scope = r->result.Find(detail::kCacheScope);
+                        scope && scope->IsString()) {
+                        is_private = scope->GetString() != "public";
+                    }
+                }
+                std::string strong_etag = "\"" + *etag;
+                if (is_private && !pending_owner.empty()) {
+                    strong_etag += "-" + detail::Sha256::Hash(pending_owner).substr(0, 16);
+                }
+                strong_etag += "\"";
+                resp.headers["etag"] = strong_etag;
+                resp.headers["cache-control"] =
+                    is_private ? "private, no-cache" : "public, no-cache";
                 if (auto inm = GetMcpHeader(req, "if-none-match")) {
-                    if (NormalizeEtagValue(*inm) == NormalizeEtagValue(*etag)) {
+                    if (NormalizeEtagValue(*inm) == NormalizeEtagValue(strong_etag)) {
                         resp.status_code = 304;
                         resp.status_text = "Not Modified";
                         resp.body.clear();
@@ -1589,7 +1604,8 @@ void StreamableHttpServerTransport::HandlePost(
         resp.sse_close_after_write = !hold_listen;
         if (hold_listen) resp.sse_client_tag = std::move(listen_tag);
         resp.headers["content-type"] = "text/event-stream";
-        resp.headers["cache-control"] = "no-cache";
+        if (!resp.headers.count("cache-control"))
+            resp.headers["cache-control"] = "no-cache";
         resp.headers["x-accel-buffering"] = "no";
         resp.body.clear();
         for (auto& hold_frame : hold_frames) resp.body += hold_frame;

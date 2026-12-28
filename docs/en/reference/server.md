@@ -141,7 +141,7 @@ The queries are declared in `include/mcp/server/McpServer.hpp` and `RequestConte
 | `protocol_version` | `std::optional<std::string>` | `nullopt` | Pins the wire codec version and overrides the negotiation outcome (written per session); does not change the capability set |
 | `server_instructions` | `std::optional<std::string>` | `nullopt` | Sent as `instructions` with `initialize`/`discover` |
 | `initialization_timeout` | `std::chrono::seconds` | `60` | **The server implementation currently has no read site at all** (only the client's field of the same name is effective); do not rely on it to bound the handshake |
-| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | Static per-method map of `ttlMs`/`cacheScope`; in the modern era a missing or invalid value throws `InvalidParams` |
+| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | Static per-method map of `ttlMs`/`cacheScope`; in the modern era a missing or invalid value (`ttlMs < 0` or `> 86400000`, `cacheScope` other than `public`/`private`) throws `InvalidParams` |
 | `cache_hint_resolver` | `std::function<std::optional<CacheHint>(std::string_view method)>` | empty | Takes precedence over `cache_hints`; replaceable at runtime via `SetCacheable` |
 | `request_state_verifier` | `std::function<bool(std::string_view)>` | empty | MRTR `requestState` verifier; when set, the built-in `request_state_key` verifier is not installed |
 | `request_state_key` | `std::optional<std::string>` | `nullopt` | HMAC key: setting it installs the built-in verifier and signs `iat` into the state when returning `input_required` |

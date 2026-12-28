@@ -74,6 +74,7 @@ namespace {
     constexpr std::chrono::seconds kNoWait(0);
 
     constexpr int64_t kMinCacheTtlMs = 0;
+    constexpr int64_t kMaxCacheTtlMs = 24 * 60 * 60 * 1000;
     constexpr std::string_view kModernDefaultCacheScope = "private";
     constexpr std::string_view kPublicCacheScope = "public";
 
@@ -98,6 +99,9 @@ namespace {
             append("missing ttlMs");
         } else if (*hint.ttl_ms < kMinCacheTtlMs) {
             append("ttlMs must be >= 0, got " + std::to_string(*hint.ttl_ms));
+        } else if (*hint.ttl_ms > kMaxCacheTtlMs) {
+            append("ttlMs must be <= " + std::to_string(kMaxCacheTtlMs) +
+                ", got " + std::to_string(*hint.ttl_ms));
         }
         if (!hint.cache_scope) {
             append("missing cacheScope");

@@ -197,14 +197,23 @@ private:
         std::string_view auth_context);
     std::string CurrentCacheAuthContext();
 
+    static std::string EtagKey(std::string_view auth_context,
+        std::string_view key);
+
     struct EtagEntry {
         std::string etag;
         JsonValue body;
     };
-    std::optional<std::string> GetStoredEtag(const std::string& key);
-    std::optional<JsonValue> GetStoredEtagBody(const std::string& key);
-    void StoreEtagBody(const std::string& key, const JsonValue& result);
-    void MaybeAttachEtag(const std::string& key, RequestMeta& meta);
+    std::optional<std::string> GetStoredEtag(const std::string& key,
+        std::string_view auth_context);
+    std::optional<JsonValue> GetStoredEtagBody(const std::string& key,
+        std::string_view auth_context);
+    void StoreEtagBody(const std::string& key, const JsonValue& result,
+        std::string_view auth_context);
+    void MaybeAttachEtag(const std::string& key, RequestMeta& meta,
+        std::string_view auth_context);
+    void InvalidateEtagKey(std::string_view key);
+    void ClearEtag();
     std::unordered_map<std::string, EtagEntry> etag_entries_;
     std::deque<std::string> etag_order_;
     std::mutex etag_mutex_;

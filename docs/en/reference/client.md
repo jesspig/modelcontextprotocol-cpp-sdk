@@ -158,8 +158,8 @@ The `[[deprecated]]` attributes and the declarations of all four are in `include
 | `enable_tasks_extension` | `bool` | `false` | Gates `UpdateTask`/`PollTaskToCompletion`; together with `extensions` it decides whether task results are accepted |
 | `enable_skills_extension` | `bool` | `false` | Gates `ListSkills`/`GetSkill`/`ReadDirectory` |
 | `enable_progressive_discovery` | `bool` | `false` | Decides whether `SearchTools` transmits `query`/`pageSize` |
-| `enable_etag_cache` | `bool` | **`true`** | Opposite of the server default; additionally requires the process-wide `IsEtagCacheEnabled()` to be true (that switch is rewritten by `ServerOptions::enable_etag_cache`) |
-| `cache_auth_context` | `std::function<std::string()>` | empty | Any change of its return value clears the private-scope cache, giving per-tenant isolation |
+| `enable_etag_cache` | `bool` | **`true`** | Opposite of the server default; additionally requires the process-wide `IsEtagCacheEnabled()` to be true (that switch is rewritten by `ServerOptions::enable_etag_cache`); stored ETag bodies are partitioned by `cache_auth_context` and invalidated by listChanged / resources/updated notifications |
+| `cache_auth_context` | `std::function<std::string()>` | empty | Any change of its return value clears the private-scope cache and isolates ETag stored bodies by `<auth_context>\x1F<key>`, giving per-tenant isolation |
 | `on_transport_close` | `std::function<void()>` | empty | Attached only when the transport derives from `TransportBase`, otherwise a Warning is logged and it is ignored; exceptions inside the callback are swallowed |
 | `on_transport_error` | `std::function<void(std::string_view)>` | empty | Same as above, exceptions swallowed too |
 | `DeriveClientCapabilities` | `std::optional<ClientCapabilities> DeriveClientCapabilities(const ClientOptions&)` (free function) | `nullopt` when everything is empty | Public derivation entry point, usable to self-check the declared set |

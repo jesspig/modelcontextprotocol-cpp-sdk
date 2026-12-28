@@ -2,6 +2,7 @@
 #include <mcp/transport/StreamableHttpServerTransport.hpp>
 #include <mcp/Transport.hpp>
 #include <mcp/JsonRpc.hpp>
+#include <mcp/McpTypes.hpp>
 #include <mcp/http/HttpServer.hpp>
 #include <mcp/http/SessionStore.hpp>
 #include <mcp/ext/DPoP.hpp>
@@ -4169,4 +4170,85 @@ TEST(StreamableHttpTransportTest, AutoDetectFallbackCanBeDisabledByControl) {
     EXPECT_EQ(mock.mcp_posts.load(), 1);
     EXPECT_EQ(mock.sse_gets.load(), 0);
     EXPECT_EQ(mock.message_posts.load(), 0);
+}
+
+TEST(StreamableHttpEtagTest, PrivateEtagIsBoundToPrincipalOnConditionalRequests) {
+    SetEtagCacheEnabled(true);
+    auto port = PickFreePort(kTestBasePort + 2650);
+    StreamableHttpServerOptions opts;
+    opts.port = port;
+    opts.stateless = true;
+    opts.bearer_auth = StreamableHttpServerOptions::BearerAuthConfig{};
+    opts.bearer_auth->resource_metadata_url =
+        "http://127.0.0.1:" + std::to_string(port) +
+        "/.well-known/oauth-protected-resource";
+    opts.bearer_auth->serve_metadata_endpoint = false;
+    opts.bearer_auth->verify = [](const std::string& token) {
+        AuthResult result;
+        result.ok = token == "alice-token" || token == "bob-token";
+        if (token == "alice-token") result.principal = "alice";
+        if (token == "bob-token") result.principal = "bob";
+        return result;
+    };
+    StreamableHttpServerTransport server(opts);
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    const std::string body =
+        R"({"jsonrpc":"2.0","id":42,"method":"tools/list","params":{}})";
+    auto call = [&](const std::string& token, const std::string& inm) {
+        session_isolation_test_impl::HeaderMap headers;
+        headers["Authorization"] = session_isolation_test_impl::Bearer(token);
+        if (!inm.empty()) headers["If-None-Match"] = inm;
+        mcp::detail::net::HttpResponseInfo out;
+        std::thread caller([&] {
+            out = session_isolation_test_impl::SendHttp("POST", port, body, headers);
+        });
+        std::promise<void> one;
+        auto one_future = one.get_future();
+        JsonRpcRequest received;
+        server.GetMessageChannel().AsyncReceive(
+            [&](std::error_code ec, JsonRpcMessage msg) {
+                if (!ec) {
+                    if (auto* req = AsRequest(msg)) received = *req;
+                }
+                try { one.set_value(); } catch (...) {}
+            });
+        one_future.wait();
+        JsonRpcResponse response;
+        response.id = received.id;
+        response.session_id = received.session_id;
+        JsonValue result(JsonValue::object_tag);
+        result["tools"] = JsonValue(JsonValue::array_tag);
+        result["etag"] = JsonValue("result-hash");
+        result["cacheScope"] = JsonValue("private");
+        result["ttlMs"] = JsonValue(int64_t(60000));
+        result["resultType"] = JsonValue("complete");
+        response.result = std::move(result);
+        server.SendMessageAsync(JsonRpcMessage(std::move(response)));
+        caller.join();
+        return out;
+    };
+
+    auto alice_first = call("alice-token", {});
+    ASSERT_EQ(alice_first.status_code, 200);
+    const auto alice_etag =
+        streamable_http_bearer_test_impl::HeaderOf(alice_first, "etag");
+    ASSERT_FALSE(alice_etag.empty());
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_first, "cache-control"),
+        "private, no-cache");
+
+    auto alice_hit = call("alice-token", alice_etag);
+    EXPECT_EQ(alice_hit.status_code, 304);
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_hit, "etag"), alice_etag);
+    EXPECT_EQ(streamable_http_bearer_test_impl::HeaderOf(alice_hit, "cache-control"),
+        "private, no-cache");
+    EXPECT_TRUE(alice_hit.body.empty());
+
+    auto bob_attempt = call("bob-token", alice_etag);
+    EXPECT_EQ(bob_attempt.status_code, 200);
+    EXPECT_NE(streamable_http_bearer_test_impl::HeaderOf(bob_attempt, "etag"), alice_etag);
+
+    server.Close();
+    SetEtagCacheEnabled(false);
 }

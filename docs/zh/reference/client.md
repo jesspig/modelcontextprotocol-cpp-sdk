@@ -158,8 +158,8 @@
 | `enable_tasks_extension` | `bool` | `false` | 门控 `UpdateTask`/`PollTaskToCompletion`；与 `extensions` 共同决定是否接受 task 结果 |
 | `enable_skills_extension` | `bool` | `false` | 门控 `ListSkills`/`GetSkill`/`ReadDirectory` |
 | `enable_progressive_discovery` | `bool` | `false` | 决定 `SearchTools` 是否下发 `query`/`pageSize` |
-| `enable_etag_cache` | `bool` | **`true`** | 与服务端相反；还需进程级 `IsEtagCacheEnabled()` 为真（该开关会被 `ServerOptions::enable_etag_cache` 改写） |
-| `cache_auth_context` | `std::function<std::string()>` | 空 | 返回值变化即清空私有作用域缓存，实现按租户隔离 |
+| `enable_etag_cache` | `bool` | **`true`** | 与服务端相反；还需进程级 `IsEtagCacheEnabled()` 为真（该开关会被 `ServerOptions::enable_etag_cache` 改写）；ETag 存表按 `cache_auth_context` 分区并由 listChanged / resources/updated 通知失效 |
+| `cache_auth_context` | `std::function<std::string()>` | 空 | 返回值变化即清空私有作用域缓存，并按 `<auth_context>\x1F<key>` 隔离 ETag 存表，实现按租户隔离 |
 | `on_transport_close` | `std::function<void()>` | 空 | 仅当传输为 `TransportBase` 子类才接上，否则记 Warning 后忽略；回调内异常被吞 |
 | `on_transport_error` | `std::function<void(std::string_view)>` | 空 | 同上，异常同样被吞 |
 | `DeriveClientCapabilities` | `std::optional<ClientCapabilities> DeriveClientCapabilities(const ClientOptions&)`（自由函数） | 全空时 `nullopt` | 公开的推导入口，可用于自检声明集 |
