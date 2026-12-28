@@ -2,6 +2,19 @@
 
 set -e
 
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    cat <<'EOF'
+Usage: scripts/run-conformance.sh [server|client| --help] [extra conformance args...]
+
+Runs @modelcontextprotocol/conformance@0.2.0 against the local C++ fixture.
+  MODE=server|client (default: server)
+  CONFORMANCE_SPEC_VERSION=2025-11-25 (legacy) | 2026-07-28 (modern, --requirements)
+  PORT=3010, BUILD_PRESET=debug
+  Extra args are forwarded to the referee (e.g. --suite extensions, --suite auth, --force).
+EOF
+    exit 0
+fi
+
 MODE="${1:-server}"
 shift || true
 
@@ -14,7 +27,7 @@ case "${CONFORMANCE_SPEC_VERSION}" in
 2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
 *) BASELINE="tests/conformance/baseline.yaml" ;;
 esac
-CONFORMANCE_PKG="@modelcontextprotocol/conformance@0.2.0-alpha.12"
+CONFORMANCE_PKG="@modelcontextprotocol/conformance@0.2.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
