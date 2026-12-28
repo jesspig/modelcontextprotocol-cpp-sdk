@@ -2,6 +2,10 @@
 
 This page is the **single authoritative source for signatures and field tables** of `McpClient`, `ClientOptions`, `RequestHandle`/`RequestOutcome` and `ConnectMode`; step-by-step usage lives in later how-to pages, which only link here and never duplicate the tables. Protocol-version semantics: `/en/learn/protocol-versions`; data types: `/en/reference/types`; error codes: `/en/reference/errors`; transport construction: `/en/reference/transports`. The 0.3.13 Tasks/Skills/session tightening and itemized migration are in the [0.3.13 release notes](/en/migration/0.3.13).
 
+## Four OAuth flow entries (T-20, additive)
+
+`include/mcp/client/auth/OAuthFlowOptions.hpp` and `OAuthFlowClient.hpp` define `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` and the `OAuthFlowClient` facade; `FileOAuthStore` (`include/mcp/client/auth/FileOAuthStore.hpp`) namespaces token files by user key and inherits `FileTokenCache`'s atomic write and permission tightening. `Authenticate()` dispatches by entry, `GetAccessToken()` reuses `OAuthClientProvider`'s single-flight refresh when a token is near expiry, `StepUp()` requests only missing scopes, and `RedactSecrets()` redacts Bearer tokens, access/refresh tokens and client secrets; no defaults or existing `McpClient`/`OAuthClientProvider` behavior changes.
+
 ## Factory and lifecycle
 
 | Symbol | Signature/Type | Default/Returns | Notes |
