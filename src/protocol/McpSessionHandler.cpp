@@ -1,5 +1,6 @@
 #include <detail/JsonFields.hpp>
 #include <mcp/detail/ThreadUtils.hpp>
+#include <mcp/detail/TraceContext.hpp>
 #include <mcp/protocol/McpSessionHandler.hpp>
 #include <mcp/protocol/MessageChannel.hpp>
 #include <mcp/transport/IRequestCanceller.hpp>
@@ -41,11 +42,14 @@ constexpr char kRequestIdStringTag[] = "s:";
 
 void AttachTraceFromRequest(SpanEvent& event, const JsonRpcRequest& req) {
     if (!req.meta || !req.meta->IsObject()) return;
-    if (auto* v = req.meta->Find(detail::kTraceparent); v && v->IsString())
+    if (auto* v = req.meta->Find(detail::kTraceparent);
+        v && v->IsString() && detail::IsValidTraceparent(v->GetString()))
         event.traceparent = v->GetString();
-    if (auto* v = req.meta->Find(detail::kTracestate); v && v->IsString())
+    if (auto* v = req.meta->Find(detail::kTracestate);
+        v && v->IsString() && detail::IsValidTracestate(v->GetString()))
         event.tracestate = v->GetString();
-    if (auto* v = req.meta->Find(detail::kBaggage); v && v->IsString())
+    if (auto* v = req.meta->Find(detail::kBaggage);
+        v && v->IsString() && detail::IsValidBaggage(v->GetString()))
         event.baggage = v->GetString();
 }
 

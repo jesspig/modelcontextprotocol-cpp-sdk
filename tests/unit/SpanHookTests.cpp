@@ -236,3 +236,66 @@ TEST(SpanHookTest, RejectedRequestEndPairsWithTraceContext) {
         EXPECT_EQ(end->baggage, *meta.baggage);
     });
 }
+
+TEST(SpanHookTest, InvalidTraceContextIsIgnoredWithoutBreakingRequest) {
+    MCP_RUN_WITH_TIMEOUT([&] {
+        SpanRecorder recorder;
+        SessionPair sp;
+        sp.server->SetSpanHandler(recorder.Handler());
+        RegisterEchoHandler(sp.server, methods::kCallTool);
+
+        auto meta = ModernMeta();
+        meta.traceparent = "00-abc-def-01";
+        meta.tracestate = "UPPER=value";
+        meta.baggage = "no-equals";
+        auto result = CallServer(sp, meta);
+        EXPECT_FALSE(result.Contains("code"));
+
+        auto begin = recorder.Find(SpanKind::ServerRequest, SpanPhase::Begin);
+        ASSERT_TRUE(begin.has_value());
+        EXPECT_TRUE(begin->traceparent.empty());
+        EXPECT_TRUE(begin->tracestate.empty());
+        EXPECT_TRUE(begin->baggage.empty());
+        auto end = recorder.Find(SpanKind::ServerRequest, SpanPhase::End);
+        ASSERT_TRUE(end.has_value());
+        EXPECT_EQ(end->request_id, begin->request_id);
+        EXPECT_TRUE(end->traceparent.empty());
+        EXPECT_TRUE(end->tracestate.empty());
+        EXPECT_TRUE(end->baggage.empty());
+    });
+}
+
+TEST(SpanHookTest, ValidTraceContextPairsOnClientAndServer) {
+    MCP_RUN_WITH_TIMEOUT([&] {
+        SpanRecorder client_recorder;
+        SpanRecorder server_recorder;
+        SessionPair sp;
+        sp.client->SetSpanHandler(client_recorder.Handler());
+        sp.server->SetSpanHandler(server_recorder.Handler());
+        RegisterEchoHandler(sp.server, methods::kCallTool);
+
+        auto meta = ModernMeta();
+        meta.traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        meta.tracestate = "vendor=value";
+        meta.baggage = "userId=42";
+        auto result = CallServer(sp, meta);
+        EXPECT_FALSE(result.Contains("code"));
+
+        for (auto kind : {SpanKind::ServerRequest, SpanKind::TransportReceive,
+                 SpanKind::TransportSend}) {
+            EXPECT_EQ(server_recorder.Count(kind, SpanPhase::Begin),
+                      server_recorder.Count(kind, SpanPhase::End)) << static_cast<int>(kind);
+            EXPECT_EQ(client_recorder.Count(kind, SpanPhase::Begin),
+                      client_recorder.Count(kind, SpanPhase::End)) << static_cast<int>(kind);
+        }
+        auto begin = server_recorder.Find(SpanKind::ServerRequest, SpanPhase::Begin);
+        ASSERT_TRUE(begin.has_value());
+        EXPECT_EQ(begin->traceparent, *meta.traceparent);
+        EXPECT_EQ(begin->tracestate, *meta.tracestate);
+        EXPECT_EQ(begin->baggage, *meta.baggage);
+        auto end = server_recorder.Find(SpanKind::ServerRequest, SpanPhase::End);
+        ASSERT_TRUE(end.has_value());
+        EXPECT_EQ(end->traceparent, *meta.traceparent);
+        EXPECT_GT(client_recorder.Count(SpanKind::TransportSend, SpanPhase::Begin), std::size_t{0});
+    });
+}

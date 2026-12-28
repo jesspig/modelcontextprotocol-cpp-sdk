@@ -77,7 +77,7 @@ All of the above is declared in `include/mcp/Content.hpp`.
 | `RequestMeta.client_info` / `client_capabilities` | `optional<Implementation>` / `optional<ClientCapabilities>` | `nullopt` | Populated only during `initialize` |
 | `RequestMeta.log_level` | `std::optional<LoggingLevel>` | `nullopt` | Log level requested by the client |
 | `RequestMeta.extensions` | `std::optional<JsonValue>` | `nullopt` | Extension slot inside `_meta` |
-| `RequestMeta.traceparent` / `tracestate` / `baggage` | `std::optional<std::string>` ×3 | `nullopt` | W3C trace context, fed to the span hooks |
+| `RequestMeta.traceparent` / `tracestate` / `baggage` | `std::optional<std::string>` ×3 | `nullopt` | W3C trace context (validated per W3C; invalid values ignored); fed to span hooks and bridged to same-named HTTP headers |
 | `CacheHint.ttl_ms` / `cache_scope` | `std::optional<int64_t>` / `std::optional<std::string>` | `nullopt` | Cache hints on list results |
 
 All of the above is declared in `include/mcp/Meta.hpp`.
@@ -275,7 +275,7 @@ All of the above is declared in `include/mcp/McpTypes.hpp`.
 | `MCP_LOG` / `MCP_LOG_CTX` | macros | — | Used inside the SDK; the level name must match a `LogLevel` enumerator |
 | `SpanKind` | `enum class SpanKind : std::uint8_t { ServerRequest, TransportReceive, TransportSend }` | `ServerRequest` | Span category |
 | `SpanPhase` | `enum class SpanPhase : std::uint8_t { Begin, End }` | `Begin` | The two phases of a paired event |
-| `SpanEvent` | `struct { SpanPhase phase; SpanKind kind; string name/method/request_id/traceparent/tracestate/baggage; bool failed; }` | `failed = false` | Trace context comes from `RequestMeta` |
+| `SpanEvent` | `struct { SpanPhase phase; SpanKind kind; string name/method/request_id/traceparent/tracestate/baggage; bool failed; }` | `failed = false` | Trace context comes from valid `RequestMeta` or inbound HTTP headers; Begin/End are paired |
 | `SpanHandler` | `using SpanHandler = std::function<void(const SpanEvent&)>` | — | Injection points are the server/client options, see those reference pages |
 
 The logging side is declared in `include/mcp/Log.hpp`, the span side in `include/mcp/SpanHooks.hpp`.
