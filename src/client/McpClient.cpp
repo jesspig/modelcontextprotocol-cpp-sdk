@@ -1,5 +1,6 @@
 #include <detail/JsonFields.hpp>
 #include <detail/ResponseCache.hpp>
+#include <detail/SchemaValidation.hpp>
 #include <mcp/client/McpClient.hpp>
 #include <mcp/client/SkillVerify.hpp>
 #include <mcp/McpError.hpp>
@@ -771,7 +772,26 @@ void McpClient::WireClientHandlers() {
             }
             try {
                 auto result = (*elicitation_handler_)(params);
+                if (!result.action.empty() && result.action != "accept" &&
+                    result.action != "decline" && result.action != "cancel") {
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "invalid elicitation action: " + result.action);
+                }
                 MaybeApplyElicitationDefaults(result, params, options_);
+                if (result.action == "accept" && params.requested_schema) {
+                    if (!result.content || !result.content->IsObject()) {
+                        throw McpError(McpErrorCode::InvalidParams,
+                            "elicitation content must be an object");
+                    }
+                    std::string schema_error;
+                    if (!detail::ValidateJsonSchema(*result.content,
+                            *params.requested_schema, schema_error,
+                            detail::SchemaMode::Modern2020)) {
+                        throw McpError(McpErrorCode::InvalidParams,
+                            "elicitation content does not match requestedSchema: " +
+                            schema_error);
+                    }
+                }
                 p.set_value(SerializeElicitResult(result));
             } catch (...) {
                 p.set_exception(std::current_exception());
