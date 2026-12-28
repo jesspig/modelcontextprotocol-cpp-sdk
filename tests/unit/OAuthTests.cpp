@@ -3280,3 +3280,210 @@ TEST(OAuthSecurityTest, SecretCacheKeyIsolatedByIssuerAndPrincipal) {
     EXPECT_NE(first, OAuthClientProvider::SecretCacheKey(
         "https://issuer-a", "client", "https://other-resource"));
 }
+TEST(OAuthTest, OfflineAccessAddedOnlyWhenAdvertisedAndRequested) {
+    auto port = PickFreePort(kTestBasePort + 2220);
+    std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::atomic<bool> advertise_offline_access{true};
+    std::atomic<int> token_hits{0};
+    std::string seen_url;
+
+    mcp::HttpServer server(port);
+    server.SetHandler("GET", "/.well-known/oauth-protected-resource",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"resource\":\"" + issuer + "\","
+                        "\"authorization_servers\":[\"" + issuer + "\"]}";
+        });
+    server.SetHandler("GET", "/.well-known/oauth-authorization-server",
+        [&advertise_offline_access, issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"issuer\":\"" + issuer + "\","
+                        "\"authorization_endpoint\":\"" + issuer + "/authorize\","
+                        "\"token_endpoint\":\"" + issuer + "/token\","
+                        "\"scopes_supported\":[\"mcp:tools\"" +
+                        (advertise_offline_access.load() ? ",\"offline_access\"" : "") + "],"
+                        "\"code_challenge_methods_supported\":[\"S256\"]}";
+        });
+    server.SetHandler("POST", "/token",
+        [&token_hits, issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            token_hits.fetch_add(1);
+            resp.body = "{\"access_token\":\"offline-token\",\"token_type\":\"Bearer\","
+                        "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto run = [&](std::optional<bool> request_offline_access) {
+        seen_url.clear();
+        OAuthClientOptions opts;
+        opts.server_url = issuer;
+        opts.redirect_uri = "http://localhost/callback";
+        opts.scopes = {"mcp:tools"};
+        opts.request_offline_access = request_offline_access;
+        opts.authorization_redirect_handler =
+            [&seen_url](std::string_view url) { seen_url = std::string(url); };
+        opts.authorization_code_callback =
+            [&seen_url]() -> std::optional<AuthorizationCodeResult> {
+                AuthorizationCodeResult result;
+                result.code = "code";
+                auto pos = seen_url.find("state=");
+                if (pos != std::string::npos) {
+                    auto end = seen_url.find('&', pos);
+                    auto len = end == std::string::npos
+                        ? std::string::npos : end - pos - 6;
+                    result.state = seen_url.substr(pos + 6, len);
+                }
+                return result;
+            };
+        OAuthClientProvider provider(opts);
+        EXPECT_TRUE(provider.Authenticate());
+        auto pos = seen_url.find("scope=");
+        if (pos == std::string::npos) return std::string{};
+        auto end = seen_url.find('&', pos);
+        return seen_url.substr(pos + 6, end == std::string::npos
+            ? std::string::npos : end - pos - 6);
+    };
+    auto count_of = [](const std::string& haystack, const std::string& needle) {
+        int count = 0;
+        for (std::size_t pos = haystack.find(needle); pos != std::string::npos;
+             pos = haystack.find(needle, pos + needle.size())) {
+            ++count;
+        }
+        return count;
+    };
+
+    EXPECT_EQ(count_of(run(true), "offline_access"), 1);
+    EXPECT_EQ(count_of(run(std::nullopt), "offline_access"), 0);
+    advertise_offline_access.store(false);
+    EXPECT_EQ(count_of(run(true), "offline_access"), 0);
+    EXPECT_EQ(token_hits.load(), 3);
+    server.Stop();
+}
+
+TEST(OAuthTest, AuthorizationErrorResponseRejectedAfterIssCheck) {
+    auto port = PickFreePort(kTestBasePort + 2230);
+    std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::atomic<int> token_hits{0};
+
+    mcp::HttpServer server(port);
+    server.SetHandler("GET", "/.well-known/oauth-protected-resource",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"resource\":\"" + issuer + "\","
+                        "\"authorization_servers\":[\"" + issuer + "\"]}";
+        });
+    server.SetHandler("GET", "/.well-known/oauth-authorization-server",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"issuer\":\"" + issuer + "\","
+                        "\"authorization_endpoint\":\"" + issuer + "/authorize\","
+                        "\"token_endpoint\":\"" + issuer + "/token\","
+                        "\"authorization_response_iss_parameter_supported\":true,"
+                        "\"code_challenge_methods_supported\":[\"S256\"]}";
+        });
+    server.SetHandler("POST", "/token",
+        [&token_hits, issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            token_hits.fetch_add(1);
+            resp.body = "{\"access_token\":\"error-token\",\"token_type\":\"Bearer\","
+                        "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto run = [&](const std::string& error, std::optional<std::string> iss) {
+        std::string seen_url;
+        OAuthClientOptions opts;
+        opts.server_url = issuer;
+        opts.redirect_uri = "http://localhost/callback";
+        opts.authorization_redirect_handler =
+            [&seen_url](std::string_view url) { seen_url = std::string(url); };
+        opts.authorization_code_callback =
+            [&seen_url, &error, iss]() -> std::optional<AuthorizationCodeResult> {
+                AuthorizationCodeResult result;
+                result.code = "code";
+                auto pos = seen_url.find("state=");
+                if (pos != std::string::npos) {
+                    auto end = seen_url.find('&', pos);
+                    auto len = end == std::string::npos
+                        ? std::string::npos : end - pos - 6;
+                    result.state = seen_url.substr(pos + 6, len);
+                }
+                result.error = error;
+                result.iss = iss;
+                return result;
+            };
+        OAuthClientProvider provider(opts);
+        return provider.Authenticate();
+    };
+
+    EXPECT_FALSE(run("access_denied", issuer));
+    EXPECT_EQ(token_hits.load(), 0);
+    EXPECT_FALSE(run("access_denied", issuer + "/evil"));
+    EXPECT_EQ(token_hits.load(), 0);
+    server.Stop();
+}
+TEST(OAuthTest, DcrDeclaresRefreshTokenGrantWhenOfflineAccessRequested) {
+    auto port = PickFreePort(kTestBasePort + 2240);
+    std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::string seen_body;
+
+    mcp::HttpServer server(port);
+    server.SetHandler("GET", "/.well-known/oauth-protected-resource",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"resource\":\"" + issuer + "\","
+                        "\"authorization_servers\":[\"" + issuer + "\"]}";
+        });
+    server.SetHandler("GET", "/.well-known/oauth-authorization-server",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"issuer\":\"" + issuer + "\","
+                        "\"authorization_endpoint\":\"" + issuer + "/authorize\","
+                        "\"token_endpoint\":\"" + issuer + "/token\","
+                        "\"registration_endpoint\":\"" + issuer + "/register\","
+                        "\"code_challenge_methods_supported\":[\"S256\"]}";
+        });
+    server.SetHandler("POST", "/register",
+        [&seen_body](const mcp::HttpRequest& req, mcp::HttpResponse& resp) {
+            seen_body = req.body;
+            resp.body = "{\"client_id\":\"dcr-id\",\"token_endpoint_auth_method\":\"none\"}";
+        });
+    server.SetHandler("POST", "/token",
+        [issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"access_token\":\"dcr-token\",\"token_type\":\"Bearer\","
+                        "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto run = [&](std::optional<bool> request_offline_access) {
+        seen_body.clear();
+        std::string seen_url;
+        OAuthClientOptions opts;
+        opts.server_url = issuer;
+        opts.redirect_uri = "http://localhost/callback";
+        opts.request_offline_access = request_offline_access;
+        opts.authorization_redirect_handler =
+            [&seen_url](std::string_view url) { seen_url = std::string(url); };
+        opts.authorization_code_callback =
+            [&seen_url]() -> std::optional<AuthorizationCodeResult> {
+                AuthorizationCodeResult result;
+                result.code = "code";
+                auto pos = seen_url.find("state=");
+                if (pos != std::string::npos) {
+                    auto end = seen_url.find('&', pos);
+                    auto len = end == std::string::npos
+                        ? std::string::npos : end - pos - 6;
+                    result.state = seen_url.substr(pos + 6, len);
+                }
+                return result;
+            };
+        OAuthClientProvider provider(opts);
+        EXPECT_TRUE(provider.Authenticate());
+        return seen_body;
+    };
+
+    auto requested_body = run(true);
+    EXPECT_NE(requested_body.find("\"grant_types\""), std::string::npos);
+    EXPECT_NE(requested_body.find("\"refresh_token\""), std::string::npos);
+    EXPECT_NE(requested_body.find("\"authorization_code\""), std::string::npos);
+    auto default_body = run(std::nullopt);
+    EXPECT_EQ(default_body.find("\"grant_types\""), std::string::npos);
+    server.Stop();
+}
+
+

@@ -2,6 +2,14 @@
 
 This page is the **single authoritative source for signatures and field tables** of `McpClient`, `ClientOptions`, `RequestHandle`/`RequestOutcome` and `ConnectMode`; step-by-step usage lives in later how-to pages, which only link here and never duplicate the tables. Protocol-version semantics: `/en/learn/protocol-versions`; data types: `/en/reference/types`; error codes: `/en/reference/errors`; transport construction: `/en/reference/transports`. The 0.3.13 Tasks/Skills/session tightening and itemized migration are in the [0.3.13 release notes](/en/migration/0.3.13).
 
+## Four OAuth flow entries (T-20, additive)
+
+`include/mcp/client/auth/OAuthFlowOptions.hpp` and `OAuthFlowClient.hpp` define `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` and the `OAuthFlowClient` facade; `FileOAuthStore` (`include/mcp/client/auth/FileOAuthStore.hpp`) namespaces token files by user key and inherits `FileTokenCache`'s atomic write and permission tightening. `Authenticate()` dispatches by entry, `GetAccessToken()` reuses `OAuthClientProvider`'s single-flight refresh when a token is near expiry, `StepUp()` requests only missing scopes, and `RedactSecrets()` redacts Bearer tokens, access/refresh tokens and client secrets; no defaults or existing `McpClient`/`OAuthClientProvider` behavior changes.
+
+### Unified wiring (T-24, additive, no-op by default)
+
+`ClientOptions` adds `events_options`, `middleware_chain`, `extension_registry`, `oauth_flow_client`, `incoming_filters`, and `outgoing_filters`, all defaulting to `nullopt`/`nullptr`/empty; leaving them unset preserves existing behavior. `McpClient` adds `GetEventsExtension`, `GetExtensionRegistry`, `ListEvents`, `PollEvents`, `RecoverAuthChallenge`, and `MakeAuthChallengeHandler`; `SendRequestRaw` runs the client middleware chain synchronously (inspect/modify/reject). `WireCodec` gates `events/list|poll|stream|subscribe|unsubscribe` and six `notifications/events/*` methods to the 2026-07-28 era: the 2025 codec returns `NotInEra`, while the 2026 codec requires `_meta` and rejects notifications carrying an `id`. `OAuthClientProvider::DiscoverMetadata` synthesizes an `S256` PKCE declaration when `allow_legacy_metadata_fallback` is explicitly enabled, allowing the legacy `/authorize` + `/token` fallback to complete the authorization-code exchange.
+
 ## Factory and lifecycle
 
 | Symbol | Signature/Type | Default/Returns | Notes |
@@ -158,8 +166,8 @@ The `[[deprecated]]` attributes and the declarations of all four are in `include
 | `enable_tasks_extension` | `bool` | `false` | Gates `UpdateTask`/`PollTaskToCompletion`; together with `extensions` it decides whether task results are accepted |
 | `enable_skills_extension` | `bool` | `false` | Gates `ListSkills`/`GetSkill`/`ReadDirectory` |
 | `enable_progressive_discovery` | `bool` | `false` | Decides whether `SearchTools` transmits `query`/`pageSize` |
-| `enable_etag_cache` | `bool` | **`true`** | Opposite of the server default; additionally requires the process-wide `IsEtagCacheEnabled()` to be true (that switch is rewritten by `ServerOptions::enable_etag_cache`) |
-| `cache_auth_context` | `std::function<std::string()>` | empty | Any change of its return value clears the private-scope cache, giving per-tenant isolation |
+| `enable_etag_cache` | `bool` | **`true`** | Opposite of the server default; additionally requires the process-wide `IsEtagCacheEnabled()` to be true (that switch is rewritten by `ServerOptions::enable_etag_cache`); stored ETag bodies are partitioned by `cache_auth_context` and invalidated by listChanged / resources/updated notifications |
+| `cache_auth_context` | `std::function<std::string()>` | empty | Any change of its return value clears the private-scope cache and isolates ETag stored bodies by `<auth_context>\x1F<key>`, giving per-tenant isolation |
 | `on_transport_close` | `std::function<void()>` | empty | Attached only when the transport derives from `TransportBase`, otherwise a Warning is logged and it is ignored; exceptions inside the callback are swallowed |
 | `on_transport_error` | `std::function<void(std::string_view)>` | empty | Same as above, exceptions swallowed too |
 | `DeriveClientCapabilities` | `std::optional<ClientCapabilities> DeriveClientCapabilities(const ClientOptions&)` (free function) | `nullopt` when everything is empty | Public derivation entry point, usable to self-check the declared set |
@@ -199,6 +207,25 @@ All of these decisions are implemented in `src/client/McpClient.cpp`.
 ::: tip
 For a strict single-request timeout, or to obtain `ErrorData`, use the `SendRequest(method, params, RequestOptions{...})` handle overload; the typed methods' timeout semantics are fixed per the table above and cannot be overridden through `RequestOptions::timeout`.
 :::
+
+## OAuth security boundaries (`OAuthClientProvider`)
+
+`OAuthClientProvider` (`include/mcp/client/auth/OAuthClientProvider.hpp`) fails closed by default, with the following security semantics:
+
+- **Discovery and issuer**: PRM-first (RFC 9728) requires `resource` to match the configured resource identifier verbatim; AS metadata is checked against the persisted issuer anchor, origin allowlist, HTTPS endpoint policy, and per-hop redirect/DNS/address policy; PKCE entropy and SHA-256 stay built in even when TLS is disabled.
+- **PKCE and authorization response**: `require_pkce_metadata=true` and `require_iss_when_advertised=true`; the authorization URL always carries an S256 challenge and random `state`, which the callback must return verbatim; when the AS advertises `authorization_response_iss_parameter_supported`, `iss` must be present and equal to the metadata issuer verbatim (including error responses, SEP-2468); token/refresh responses validate `iss` whenever present.
+- **Resource and audience (RFC 8707)**: `ResolveResourceIndicator()` feeds the authorization URL and every token request; a cached `resource` mismatch invalidates the token; server-side audience mismatch returns 401 `invalid_token` while a scope shortfall returns 403 `insufficient_scope`.
+- **Refresh and step-up**: `refresh_mutex_`/`refresh_cv_` coalesce concurrent refreshes via single-flight and let same-thread re-entry return directly; `invalid_grant`/`invalid_client` clears tokens and falls back to the authorization code flow, while transient failures keep cached tokens; `StepUpAuthorization` merges scopes and re-authorizes.
+- **Credentials and logs**: `client_secret` resolves exclusively through `ResolveClientSecret()`, DCR secrets use the same entry point and are wiped with `SecureClear`; logs and exceptions never echo credentials, authorization error codes, or the callback URL.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `AuthorizationCodeResult::error` | `std::optional<std::string>` | `nullopt` | Authorization error code; rejected after `state` and `iss` validation, never exchanged for a token |
+| `OAuthClientOptions::request_offline_access` | `std::optional<bool>` | `nullopt` | When `true` and the AS advertises `offline_access` in `scopes_supported`, appends that scope and declares `refresh_token` in DCR `grant_types` (SEP-2207); `nullopt` preserves the previous behaviour |
+| `require_iss_when_advertised` / `require_pkce_metadata` | `bool` | `true` | Enforces authorization-response `iss` and PKCE S256 metadata; disable explicitly only for legacy compatibility |
+| `allow_legacy_metadata_fallback` | `bool` | `false` | Discovery failure fails closed; opt in to fall back to direct/OIDC discovery |
+
+Negative-case coverage lives in `tests/unit/OAuthTests.cpp` (issuer mismatch, audience mismatch, missing PKCE metadata, refresh failure, authorization error response, and conditional `offline_access`).
 
 ## Skill verification helpers
 

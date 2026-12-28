@@ -392,8 +392,10 @@ void RunJsonSchema2020_12PreservationClient(const std::string& server_url) {
 }
 
 void RunSkillsNoPrefetchClient(const std::string& server_url) {
+    ConnectMode mode = IsModernConformanceRun() ? ConnectMode::Auto
+                                                : ConnectMode::Legacy;
     auto client = ConnectClient(server_url, "skills-no-prefetch-client",
-        ConnectMode::Legacy, ClientCapabilities{});
+        mode, ClientCapabilities{});
     auto skills = client->ListSkills();
     std::cout << "Listed skills (" << skills.skills.size() << ")" << std::endl;
     for (const auto& skill : skills.skills) {
@@ -411,8 +413,10 @@ void RunSkillsNoPrefetchClient(const std::string& server_url) {
 }
 
 void RunSkillsVerifyClient(const std::string& server_url) {
+    ConnectMode mode = IsModernConformanceRun() ? ConnectMode::Auto
+                                                : ConnectMode::Legacy;
     auto client = ConnectClient(server_url, "skills-verify-client",
-        ConnectMode::Legacy, ClientCapabilities{});
+        mode, ClientCapabilities{});
     auto skills = client->ListSkills();
     std::cout << "Listed skills (" << skills.skills.size() << ")" << std::endl;
     const Skill* target = nullptr;

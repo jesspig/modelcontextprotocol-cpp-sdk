@@ -2,6 +2,9 @@
 #include <mcp/Export.hpp>
 #include <mcp/protocol/McpSessionHandler.hpp>
 #include <mcp/client/ClientOptions.hpp>
+#include <mcp/client/auth/OAuthClientProvider.hpp>
+#include <mcp/ext/EventsClient.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
 #include <mcp/client/RequestHandle.hpp>
 #include <mcp/client/VersionNegotiation.hpp>
 
@@ -158,6 +161,15 @@ public:
 
     void SendRootsListChanged();
 
+    [[nodiscard]] std::shared_ptr<ext::events::EventsClientExtension> GetEventsExtension() const;
+    [[nodiscard]] std::shared_ptr<ext::ExtensionRegistry> GetExtensionRegistry() const;
+    JsonValue ListEvents(const JsonValue& params = {});
+    std::vector<JsonValue> PollEvents(
+        std::string_view name, const JsonValue& arguments = {});
+    [[nodiscard]] OAuthRecoveryOutcome RecoverAuthChallenge(
+        int status_code, std::string_view www_authenticate);
+    [[nodiscard]] std::function<std::string(std::string_view)> MakeAuthChallengeHandler();
+
     void Close();
 
 private:
@@ -192,19 +204,29 @@ private:
         std::chrono::milliseconds timeout);
 
     void RecoverExpiredSession();
+    void RequireEventsExtension() const;
 
     void CacheIfHinted(std::string_view key, const JsonValue& result,
         std::string_view auth_context);
     std::string CurrentCacheAuthContext();
 
+    static std::string EtagKey(std::string_view auth_context,
+        std::string_view key);
+
     struct EtagEntry {
         std::string etag;
         JsonValue body;
     };
-    std::optional<std::string> GetStoredEtag(const std::string& key);
-    std::optional<JsonValue> GetStoredEtagBody(const std::string& key);
-    void StoreEtagBody(const std::string& key, const JsonValue& result);
-    void MaybeAttachEtag(const std::string& key, RequestMeta& meta);
+    std::optional<std::string> GetStoredEtag(const std::string& key,
+        std::string_view auth_context);
+    std::optional<JsonValue> GetStoredEtagBody(const std::string& key,
+        std::string_view auth_context);
+    void StoreEtagBody(const std::string& key, const JsonValue& result,
+        std::string_view auth_context);
+    void MaybeAttachEtag(const std::string& key, RequestMeta& meta,
+        std::string_view auth_context);
+    void InvalidateEtagKey(std::string_view key);
+    void ClearEtag();
     std::unordered_map<std::string, EtagEntry> etag_entries_;
     std::deque<std::string> etag_order_;
     std::mutex etag_mutex_;
@@ -212,6 +234,7 @@ private:
     std::shared_ptr<ITransport> transport_;
     std::shared_ptr<McpSessionHandler> handler_;
     ClientOptions options_;
+    std::shared_ptr<ext::events::EventsClientExtension> events_extension_;
 
     mutable std::mutex negotiation_mutex_;
     std::shared_ptr<const NegotiationResult> negotiation_snapshot_;

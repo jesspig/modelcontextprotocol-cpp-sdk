@@ -123,8 +123,9 @@ int64_t NowSeconds() {
         .count();
 }
 
-JtiReplayCache::JtiReplayCache(int64_t window_seconds)
-    : window_seconds_(window_seconds < 0 ? 0 : window_seconds) {}
+JtiReplayCache::JtiReplayCache(int64_t window_seconds, std::size_t max_entries)
+    : window_seconds_(window_seconds < 0 ? 0 : window_seconds)
+    , max_entries_(max_entries == 0 ? 1 : max_entries) {}
 
 bool JtiReplayCache::CheckAndStore(std::string_view jti,
                                    int64_t iat_seconds,
@@ -135,10 +136,20 @@ bool JtiReplayCache::CheckAndStore(std::string_view jti,
         if (now_seconds - it->second > window_seconds_) it = seen_.erase(it);
         else ++it;
     }
+    while (seen_.size() >= max_entries_) {
+        auto oldest = std::min_element(seen_.begin(), seen_.end(),
+            [](const auto& a, const auto& b) { return a.second < b.second; });
+        seen_.erase(oldest);
+    }
     std::string key(jti);
     if (seen_.find(key) != seen_.end()) return false;
     seen_.emplace(std::move(key), iat_seconds);
     return true;
+}
+
+std::size_t JtiReplayCache::Size() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return seen_.size();
 }
 
 void JtiReplayCache::Clear() {

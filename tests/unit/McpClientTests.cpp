@@ -5317,3 +5317,113 @@ TEST(McpClientTest, SkillDirectoryPaginationAndCacheHit) {
     client->Close();
     server->Close();
 }
+
+TEST(McpClientTest, ElicitationFormRejectsContentViolatingRequestedSchema) {
+    auto pair = InMemoryTransport::CreatePair();
+    auto server_handler = std::make_shared<McpSessionHandler>(
+        std::move(pair.server), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    server_handler->Start();
+
+    ClientOptions opts;
+    opts.connect_mode = ConnectMode::Pin;
+    opts.pin_protocol_version = std::string(kLegacyProtocolVersion);
+    auto client = McpClient::Create(std::move(pair.client), opts);
+    client->SetElicitationHandler([](const ElicitRequestParams&) {
+        ElicitResult r;
+        r.action = "accept";
+        JsonValue content(JsonValue::object_tag);
+        content["age"] = JsonValue("not-an-integer");
+        content["extra"] = JsonValue(true);
+        r.content = std::move(content);
+        return r;
+    });
+
+    JsonValue age_prop(JsonValue::object_tag);
+    age_prop["type"] = JsonValue("integer");
+    age_prop["minimum"] = JsonValue(int64_t(0));
+    JsonValue props(JsonValue::object_tag);
+    props["age"] = std::move(age_prop);
+    JsonValue schema(JsonValue::object_tag);
+    schema["type"] = JsonValue("object");
+    schema["properties"] = std::move(props);
+    schema["required"] = JsonValue(JsonValue::array_tag);
+    schema["required"].PushBack(JsonValue("age"));
+    schema["additionalProperties"] = JsonValue(false);
+
+    ElicitRequestParams req;
+    req.message = "schema-check";
+    req.requested_schema = schema;
+    RequestMeta meta;
+    meta.protocol_version = std::string(kLegacyProtocolVersion);
+    auto result_json = server_handler->SendRequest(
+        methods::kElicit, SerializeElicitRequestParams(req), meta).get();
+    ASSERT_TRUE(result_json.Contains("code")) << result_json.Dump();
+    EXPECT_EQ(result_json["code"].GetInt(),
+              static_cast<int64_t>(McpErrorCode::InvalidParams));
+
+    client->Close();
+    server_handler->Close();
+}
+
+TEST(McpClientTest, ElicitationFormRejectsInvalidAction) {
+    auto pair = InMemoryTransport::CreatePair();
+    auto server_handler = std::make_shared<McpSessionHandler>(
+        std::move(pair.server), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    server_handler->Start();
+
+    ClientOptions opts;
+    opts.connect_mode = ConnectMode::Pin;
+    opts.pin_protocol_version = std::string(kLegacyProtocolVersion);
+    auto client = McpClient::Create(std::move(pair.client), opts);
+    client->SetElicitationHandler([](const ElicitRequestParams&) {
+        ElicitResult r;
+        r.action = "bogus";
+        return r;
+    });
+
+    ElicitRequestParams req;
+    req.message = "action-check";
+    RequestMeta meta;
+    meta.protocol_version = std::string(kLegacyProtocolVersion);
+    auto result_json = server_handler->SendRequest(
+        methods::kElicit, SerializeElicitRequestParams(req), meta).get();
+    ASSERT_TRUE(result_json.Contains("code")) << result_json.Dump();
+    EXPECT_EQ(result_json["code"].GetInt(),
+              static_cast<int64_t>(McpErrorCode::InvalidParams));
+
+    client->Close();
+    server_handler->Close();
+}
+
+TEST(McpClientTest, ElicitationFormAccepts2020_12Composition) {
+    auto pair = InMemoryTransport::CreatePair();
+    auto server_handler = std::make_shared<McpSessionHandler>(
+        std::move(pair.server), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    server_handler->Start();
+
+    ClientOptions opts;
+    opts.connect_mode = ConnectMode::Pin;
+    opts.pin_protocol_version = std::string(kLegacyProtocolVersion);
+    auto client = McpClient::Create(std::move(pair.client), opts);
+    client->SetElicitationHandler([](const ElicitRequestParams&) {
+        ElicitResult r;
+        r.action = "accept";
+        JsonValue content(JsonValue::object_tag);
+        content["choice"] = JsonValue("alpha");
+        r.content = std::move(content);
+        return r;
+    });
+
+    auto schema = JsonValue::Parse(R"({"type":"object","$defs":{"choice":{"enum":["alpha","beta"]}},"properties":{"choice":{"$ref":"#/$defs/choice"}},"required":["choice"]})");
+    ElicitRequestParams req;
+    req.message = "composition-check";
+    req.requested_schema = std::move(schema);
+    RequestMeta meta;
+    meta.protocol_version = std::string(kLegacyProtocolVersion);
+    auto result_json = server_handler->SendRequest(
+        methods::kElicit, SerializeElicitRequestParams(req), meta).get();
+    EXPECT_FALSE(result_json.Contains("code")) << result_json.Dump();
+
+    client->Close();
+    server_handler->Close();
+}

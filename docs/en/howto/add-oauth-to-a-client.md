@@ -21,7 +21,7 @@ OAuth, PKCE and DPoP all live in the HTTP transport layer and behave identically
 
 The two main flows:
 
-- **Authorization code + PKCE**: fill `authorization_redirect_handler` (open the browser yourself once you get the authorization URL) and `authorization_code_callback` (hand back the `code`/`state` from the redirect), then call `Authenticate()`.
+- **Authorization code + PKCE**: fill `authorization_redirect_handler` (open the browser yourself once you get the authorization URL) and `authorization_code_callback` (hand back `code`/`state` plus optional `iss`/`error` from the redirect), then call `Authenticate()`; a non-empty `error` is rejected after `state`/`iss` validation and never reaches token exchange. When refresh tokens are wanted and the AS advertises `offline_access`, set `request_offline_access` to `true` (DCR also declares the `refresh_token` grant).
 - **Client credentials**: no browser involved — call `AuthenticateClientCredentials()` directly, set `application_type` to `"confidential"` and supply `client_secret` if required.
 
 <<< @/snippets/add-oauth-to-a-client.cpp#client-credentials

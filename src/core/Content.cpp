@@ -4,6 +4,7 @@
 #include <mcp/McpError.hpp>
 #include <detail/JsonFields.hpp>
 #include <detail/JsonSerializer.hpp>
+#include <mcp/detail/TraceContext.hpp>
 
 namespace mcp {
 
@@ -370,9 +371,12 @@ JsonValue SerializeRequestMeta(const RequestMeta& v) {
     if (v.extensions) {
         for (const auto& [k, val] : v.extensions->GetObject()) obj[k] = val;
     }
-    if (v.traceparent) obj[detail::kTraceparent] = JsonValue(*v.traceparent);
-    if (v.tracestate) obj[detail::kTracestate] = JsonValue(*v.tracestate);
-    if (v.baggage) obj[detail::kBaggage] = JsonValue(*v.baggage);
+    if (v.traceparent && detail::IsValidTraceparent(*v.traceparent))
+        obj[detail::kTraceparent] = JsonValue(*v.traceparent);
+    if (v.tracestate && detail::IsValidTracestate(*v.tracestate))
+        obj[detail::kTracestate] = JsonValue(*v.tracestate);
+    if (v.baggage && detail::IsValidBaggage(*v.baggage))
+        obj[detail::kBaggage] = JsonValue(*v.baggage);
     return obj;
 }
 
@@ -388,9 +392,15 @@ RequestMeta DeserializeRequestMeta(const JsonValue& j) {
     if (cc) v.client_capabilities = DeserializeClientCapabilities(*cc);
     auto* ll = j.Find(detail::kMetaLogLevelKey);
     if (ll) v.log_level = DeserializeLoggingLevel(*ll);
-    if (auto* tp = j.Find(detail::kTraceparent)) v.traceparent = tp->GetString();
-    if (auto* ts = j.Find(detail::kTracestate)) v.tracestate = ts->GetString();
-    if (auto* bg = j.Find(detail::kBaggage)) v.baggage = bg->GetString();
+    if (auto* tp = j.Find(detail::kTraceparent);
+        tp && tp->IsString() && detail::IsValidTraceparent(tp->GetString()))
+        v.traceparent = tp->GetString();
+    if (auto* ts = j.Find(detail::kTracestate);
+        ts && ts->IsString() && detail::IsValidTracestate(ts->GetString()))
+        v.tracestate = ts->GetString();
+    if (auto* bg = j.Find(detail::kBaggage);
+        bg && bg->IsString() && detail::IsValidBaggage(bg->GetString()))
+        v.baggage = bg->GetString();
 
     JsonValue ext(JsonValue::object_tag);
     for (const auto& [k, val] : j.GetObject()) {

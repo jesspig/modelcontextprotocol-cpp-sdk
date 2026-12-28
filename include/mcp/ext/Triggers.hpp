@@ -28,6 +28,7 @@ public:
     std::size_t Size() const;
     std::vector<std::pair<std::string, TriggerRegistration>> Match(
         const std::string& type) const;
+    [[nodiscard]] std::vector<std::pair<std::string, TriggerRegistration>> Snapshot() const;
 private:
     mutable std::mutex mutex_;
     std::map<std::string, TriggerRegistration> entries_;

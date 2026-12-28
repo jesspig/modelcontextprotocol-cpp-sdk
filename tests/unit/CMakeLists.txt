@@ -30,7 +30,7 @@ add_executable(mcp-server-tests McpServerTests.cpp)
 target_link_libraries(mcp-server-tests PRIVATE mcp-client mcp-server mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-server-tests)
 
-add_executable(mcp-client-tests McpClientTests.cpp SkillSafetyTests.cpp)
+add_executable(mcp-client-tests McpClientTests.cpp SkillSafetyTests.cpp CacheSemanticsTests.cpp BoundsGuardTests.cpp)
 target_link_libraries(mcp-client-tests PRIVATE mcp-client mcp-server mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-client-tests)
 
@@ -98,3 +98,49 @@ mcp_discover_tests(mcp-stress-tests)
 add_executable(mcp-uri-template-tests UriTemplateTests.cpp)
 target_link_libraries(mcp-uri-template-tests PRIVATE mcp-core mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-uri-template-tests)
+
+add_executable(mcp-events-tests EventsServerTests.cpp)
+target_link_libraries(mcp-events-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-events-tests)
+
+add_executable(mcp-events-webhook-tests EventsWebhookTests.cpp)
+target_link_libraries(mcp-events-webhook-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-events-webhook-tests)
+
+add_executable(mcp-extension-registry-tests ExtensionRegistryTests.cpp)
+target_link_libraries(mcp-extension-registry-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-extension-registry-tests)
+
+add_executable(mcp-middleware-tests MiddlewareTests.cpp)
+target_link_libraries(mcp-middleware-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-middleware-tests)
+
+add_executable(mcp-task-extension-tests TaskExtensionTests.cpp)
+target_link_libraries(mcp-task-extension-tests PRIVATE mcp-core mcp-ext mcp-server mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-task-extension-tests)
+
+add_executable(mcp-skills-directory-tests SkillsDirectoryTests.cpp)
+target_link_libraries(mcp-skills-directory-tests PRIVATE mcp-core mcp-client mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-skills-directory-tests)
+
+add_executable(mcp-apps-final-tests AppsFinalTests.cpp)
+target_link_libraries(mcp-apps-final-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-apps-final-tests)
+
+add_executable(mcp-oauth-client-tests OAuthClientTests.cpp)
+target_link_libraries(mcp-oauth-client-tests PRIVATE mcp-core mcp-client mcp-http mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-oauth-client-tests)
+
+add_executable(mcp-dpop-wif-tests DPoPWifTests.cpp)
+target_link_libraries(mcp-dpop-wif-tests PRIVATE mcp-core mcp-client mcp-ext mcp-http mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-dpop-wif-tests)
+
+add_executable(mcp-oauth-recovery-tests OAuthRecoveryTests.cpp)
+target_link_libraries(mcp-oauth-recovery-tests PRIVATE mcp-core mcp-client mcp-http mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-oauth-recovery-tests)
+
+add_executable(mcp-parallel-wiring-tests ParallelWiringTests.cpp)
+target_link_libraries(mcp-parallel-wiring-tests PRIVATE
+    mcp-core mcp-client mcp-server mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-parallel-wiring-tests)
+

@@ -24,7 +24,7 @@ resource: src/detail/ResponseCache.hpp
 - `notifications/tools/list_changed`、`resources/list_changed`、`prompts/list_changed` 清空整个响应缓存。
 - `notifications/resources/updated` 只调用 `Invalidate(uri)`，删除 public 键并跨所有授权上下文删除 private 中对应 URI 键，不影响其他资源和列表条目。
 - `McpClient` 兼容 2026 时代结果顶层 `ttlMs` / `cacheScope` 与 2025 时代嵌套 `cacheHint`；**两个字段各自独立回退**：先取顶层，顶层缺失时再取嵌套 `cacheHint` 的同名字段，顶层存在即胜出（即使嵌套值不同）。`private` 条目始终绑定 `auth_context` 写入 private 分区，public 查询只命中 public 条目，不会吸收 private 结果。服务端在 modern 未配置提示时默认返回 `ttlMs=0`、`cacheScope="private"`（`ttlMs=0` 即不缓存）。
-- 该响应缓存与 ETag 条件请求相互独立：前者消费 2026 TTL 提示，后者是本 SDK 的非标扩展（服务端默认关闭 `ServerOptions::enable_etag_cache`）。
+- 该响应缓存与 ETag 条件请求相互独立：前者消费 2026 TTL 提示，后者是本 SDK 的非标扩展（服务端默认关闭 `ServerOptions::enable_etag_cache`）。ETag 存表（`etag_entries_`）按 `cache_auth_context` 分区（`<auth_context>\x1F<key>`），上下文切换不跨授权命中；三类 `listChanged` 通知清空存表，`resources/updated` 按 URI 失效存表，`Close` 清空存表；HTTP 传输层 200/304 均写一致 `Cache-Control`，`cacheScope="private"` 的 ETag 额外绑定认证 principal，跨 principal 的 `If-None-Match` 不会命中 304。服务端 modern 时代 `ttlMs` 校验上界为 86400000 ms（24h，与客户端 `kMaxTtl` 一致），超出抛 `InvalidParams`。
 - `cache_mode` 为 `use`、`bypass`、`refresh` 时分别对应正常读取、跳过缓存、绕过旧值后重新写入；`max_age_ms` 约束命中年龄。
 
 ## 相关页面
