@@ -118,3 +118,7 @@ mcp_discover_tests(mcp-middleware-tests)
 add_executable(mcp-task-extension-tests TaskExtensionTests.cpp)
 target_link_libraries(mcp-task-extension-tests PRIVATE mcp-core mcp-ext mcp-server mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-task-extension-tests)
+
+add_executable(mcp-skills-directory-tests SkillsDirectoryTests.cpp)
+target_link_libraries(mcp-skills-directory-tests PRIVATE mcp-core mcp-client mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-skills-directory-tests)

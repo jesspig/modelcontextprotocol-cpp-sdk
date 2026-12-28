@@ -229,6 +229,7 @@ add_library(mcp-client STATIC)
 target_sources(mcp-client PRIVATE
     src/client/McpClient.cpp
     src/client/SkillVerify.cpp
+    src/client/SkillsDirectory.cpp
     src/client/auth/OAuthClientProvider.cpp
     src/client/FileTokenCache.cpp)
 target_link_libraries(mcp-client PUBLIC mcp-protocol mcp-ext)
