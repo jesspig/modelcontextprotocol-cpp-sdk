@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CONFORMANCE_PACKAGE: '@modelcontextprotocol/conformance@0.2.0-alpha.12'
+  CONFORMANCE_PACKAGE: '@modelcontextprotocol/conformance@0.2.0'
   CONFORMANCE_BASELINE: tests/conformance/baseline.yaml
 
 jobs:
