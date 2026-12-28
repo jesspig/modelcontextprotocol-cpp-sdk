@@ -1,9 +1,42 @@
 #include <mcp/ext/Middleware.hpp>
 
+#include <exception>
 #include <utility>
 
 namespace mcp {
 namespace ext {
+namespace middleware_internal {
+
+class MiddlewareMessageFilter final : public MessageFilter {
+public:
+    MiddlewareMessageFilter(
+        std::shared_ptr<const MiddlewareChain> chain,
+        std::function<void(const JsonRpcMessage&, const McpError&)> on_error)
+        : chain_(std::move(chain)), on_error_(std::move(on_error)) {}
+
+    void Filter(const JsonRpcMessage& message, MessageFilterNext next) override {
+        if (!chain_ || chain_->Size() == 0) {
+            next(message);
+            return;
+        }
+        try {
+            (void)chain_->Run(MiddlewareContext::FromMessage(message), next);
+        } catch (const McpError& error) {
+            if (on_error_) on_error_(message, error);
+        } catch (const std::exception&) {
+            if (on_error_) {
+                on_error_(message, McpError(
+                    McpErrorCode::HandlerError, "middleware failed"));
+            }
+        }
+    }
+
+private:
+    std::shared_ptr<const MiddlewareChain> chain_;
+    std::function<void(const JsonRpcMessage&, const McpError&)> on_error_;
+};
+
+} // namespace middleware_internal
 
 MiddlewareContext MiddlewareContext::FromMessage(const JsonRpcMessage& message,
                                                   std::string_view principal,
@@ -103,6 +136,13 @@ JsonRpcMessage MiddlewareChain::ExecuteThrough(
             });
     });
     return captured ? result : message;
+}
+
+std::shared_ptr<MessageFilter> MakeMiddlewareFilter(
+    std::shared_ptr<const MiddlewareChain> chain,
+    std::function<void(const JsonRpcMessage&, const McpError&)> on_error) {
+    return std::make_shared<middleware_internal::MiddlewareMessageFilter>(
+        std::move(chain), std::move(on_error));
 }
 
 } // namespace ext

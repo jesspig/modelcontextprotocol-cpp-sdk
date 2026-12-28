@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -212,4 +213,45 @@ TEST(OAuthFlowClientTest, StepUpRequestsOnlyMissingScopes) {
     EXPECT_EQ(client.MissingScopes({"a", "b", "c"}), (std::vector<std::string>{"b", "c"}));
     EXPECT_TRUE(client.StepUp({"a", "b", "c"}));
     as.server.Stop();
+}
+
+TEST(OAuthFlowClientTest, LegacyFallbackEndpointsCompleteAuthorizationFlow) {
+    const uint16_t port = PickFreePort(18940);
+    HttpServer as(port);
+    const std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::atomic<int> authorization_requests{0};
+    std::atomic<int> token_requests{0};
+    as.SetHandler("POST", "/token",
+        [&](const HttpRequest& req, HttpResponse& resp) {
+            ++token_requests;
+            EXPECT_NE(req.body.find("grant_type=authorization_code"), std::string::npos);
+            EXPECT_NE(req.body.find("code=legacy-code"), std::string::npos);
+            EXPECT_NE(req.body.find("code_verifier="), std::string::npos);
+            resp.body = "{\"access_token\":\"legacy-token\",\"token_type\":\"Bearer\","
+                "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    as.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    OAuthClientOptions opts;
+    opts.server_url = issuer;
+    opts.redirect_uri = "http://127.0.0.1/callback";
+    opts.client_id = "legacy-client";
+    opts.allow_legacy_metadata_fallback = true;
+    std::string seen_url;
+    opts.authorization_redirect_handler = [&](std::string_view url) {
+        ++authorization_requests;
+        seen_url = std::string(url);
+        EXPECT_EQ(seen_url.rfind(issuer + "/authorize?", 0), 0u);
+        EXPECT_NE(seen_url.find("code_challenge_method=S256"), std::string::npos);
+    };
+    opts.authorization_code_callback = [&]() -> std::optional<AuthorizationCodeResult> {
+        return AuthorizationCodeResult{"legacy-code", ExtractState(seen_url), std::nullopt, std::nullopt};
+    };
+    OAuthClientProvider provider(opts);
+    EXPECT_TRUE(provider.Authenticate());
+    EXPECT_EQ(authorization_requests.load(), 1);
+    EXPECT_EQ(token_requests.load(), 1);
+    EXPECT_EQ(provider.GetAccessToken(), "legacy-token");
+    as.Stop();
 }

@@ -246,6 +246,7 @@ int main(int argc, char** argv)
 
     auto server = McpServer::Create(transport, server_options);
     server_ptr = server.get();
+    if (stateless) server->SetDefaultPrincipal("conformance-principal");
 
     RegisterContentTools(*server);
     RegisterInteractionTools(*server);

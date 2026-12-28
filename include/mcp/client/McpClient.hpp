@@ -2,6 +2,9 @@
 #include <mcp/Export.hpp>
 #include <mcp/protocol/McpSessionHandler.hpp>
 #include <mcp/client/ClientOptions.hpp>
+#include <mcp/client/auth/OAuthClientProvider.hpp>
+#include <mcp/ext/EventsClient.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
 #include <mcp/client/RequestHandle.hpp>
 #include <mcp/client/VersionNegotiation.hpp>
 
@@ -158,6 +161,15 @@ public:
 
     void SendRootsListChanged();
 
+    [[nodiscard]] std::shared_ptr<ext::events::EventsClientExtension> GetEventsExtension() const;
+    [[nodiscard]] std::shared_ptr<ext::ExtensionRegistry> GetExtensionRegistry() const;
+    JsonValue ListEvents(const JsonValue& params = {});
+    std::vector<JsonValue> PollEvents(
+        std::string_view name, const JsonValue& arguments = {});
+    [[nodiscard]] OAuthRecoveryOutcome RecoverAuthChallenge(
+        int status_code, std::string_view www_authenticate);
+    [[nodiscard]] std::function<std::string(std::string_view)> MakeAuthChallengeHandler();
+
     void Close();
 
 private:
@@ -192,6 +204,7 @@ private:
         std::chrono::milliseconds timeout);
 
     void RecoverExpiredSession();
+    void RequireEventsExtension() const;
 
     void CacheIfHinted(std::string_view key, const JsonValue& result,
         std::string_view auth_context);
@@ -221,6 +234,7 @@ private:
     std::shared_ptr<ITransport> transport_;
     std::shared_ptr<McpSessionHandler> handler_;
     ClientOptions options_;
+    std::shared_ptr<ext::events::EventsClientExtension> events_extension_;
 
     mutable std::mutex negotiation_mutex_;
     std::shared_ptr<const NegotiationResult> negotiation_snapshot_;
