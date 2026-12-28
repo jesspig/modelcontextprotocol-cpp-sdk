@@ -126,3 +126,7 @@ mcp_discover_tests(mcp-skills-directory-tests)
 add_executable(mcp-apps-final-tests AppsFinalTests.cpp)
 target_link_libraries(mcp-apps-final-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-apps-final-tests)
+
+add_executable(mcp-oauth-client-tests OAuthClientTests.cpp)
+target_link_libraries(mcp-oauth-client-tests PRIVATE mcp-core mcp-client mcp-http mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-oauth-client-tests)

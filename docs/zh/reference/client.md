@@ -2,6 +2,10 @@
 
 本页是 `McpClient`、`ClientOptions`、`RequestHandle`/`RequestOutcome` 与 `ConnectMode` 的**唯一权威签名与字段表**；操作步骤见后续 how-to 页面，how-to 页只链接本页、不重复表格。版本协商语义见 `/zh/learn/protocol-versions`，数据类型见 `/zh/reference/types`，错误码见 `/zh/reference/errors`，传输构造见 `/zh/reference/transports`。0.3.13 的 Tasks/Skills/会话行为收紧与逐项迁移见 [0.3.13 发布说明](/zh/migration/0.3.13)。
 
+## OAuth 四类入口（T-20，A 类新增）
+
+`include/mcp/client/auth/OAuthFlowOptions.hpp` 与 `OAuthFlowClient.hpp` 定义 `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` 及 `OAuthFlowClient` 门面；`FileOAuthStore`（`include/mcp/client/auth/FileOAuthStore.hpp`）按用户键隔离令牌文件并沿用 `FileTokenCache` 的原子写与权限收紧。`Authenticate()` 按入口分派，`GetAccessToken()` 在临期时复用 `OAuthClientProvider` single-flight 刷新，`StepUp()` 只请求缺失 scope，`RedactSecrets()` 对 Bearer/令牌/密钥脱敏；不设置新默认值、不改变 `McpClient` 与既有 `OAuthClientProvider` 行为。
+
 ## 工厂与生命周期
 
 | 符号 | 签名/类型 | 默认值/返回 | 说明 |
