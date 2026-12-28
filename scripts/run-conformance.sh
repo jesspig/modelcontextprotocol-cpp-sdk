@@ -63,39 +63,46 @@ run_referee() {
     npx -y "${CONFORMANCE_PKG}" "$@"
 }
 
+parse_baseline_entries() {
+    local current="server" line trimmed inline id
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        trimmed="${trimmed%%#*}"
+        trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+        case "$trimmed" in
+            server:*) current="server" ;;
+            client:*) current="client" ;;
+        esac
+        case "$trimmed" in
+            server:*\[*\]*|client:*\[*\]*)
+                inline="${trimmed#*\[}"
+                inline="${inline%\]*}"
+                for id in ${inline//,/ }; do
+                    if [[ -n "$id" ]]; then echo "${current}:${id}"; fi
+                done
+                ;;
+            -*)
+                id="${trimmed#- }"
+                id="${id#"${id%%[![:space:]]*}"}"
+                if [[ -n "$id" ]]; then echo "${current}:${id}"; fi
+                ;;
+        esac
+    done < "$1"
+}
+
 check_baseline_growth() {
     local old_file="$1" new_file="$2"
     local -A old_entries=()
-    local current="server" line trimmed id key
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        trimmed="${line#"${line%%[![:space:]]*}"}"
-        case "$trimmed" in
-            server:*) current="server" ;;
-            client:*) current="client" ;;
-            -*)
-                id="${trimmed#- }"
-                id="${id#"${id%%[![:space:]]*}"}"
-                if [[ -n "$id" ]]; then old_entries["${current}:${id}"]=1; fi
-                ;;
-        esac
-    done < "$old_file"
-    current="server"
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        trimmed="${line#"${line%%[![:space:]]*}"}"
-        case "$trimmed" in
-            server:*) current="server" ;;
-            client:*) current="client" ;;
-            -*)
-                id="${trimmed#- }"
-                id="${id#"${id%%[![:space:]]*}"}"
-                key="${current}:${id}"
-                if [[ -n "$id" && -z "${old_entries[$key]+x}" ]]; then
-                    echo "BLOCKED: baseline grew with $key" >&2
-                    return 1
-                fi
-                ;;
-        esac
-    done < "$new_file"
+    local key
+    while IFS= read -r key; do
+        old_entries["$key"]=1
+    done < <(parse_baseline_entries "$old_file")
+    while IFS= read -r key; do
+        if [[ -z "${old_entries[$key]+x}" ]]; then
+            echo "BLOCKED: baseline grew with $key" >&2
+            return 1
+        fi
+    done < <(parse_baseline_entries "$new_file")
     echo "OK: no new baseline entries"
 }
 

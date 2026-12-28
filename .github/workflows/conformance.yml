@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: true
+          fetch-depth: 2
 
       - uses: actions/setup-node@v6
         with:
@@ -44,6 +45,20 @@ jobs:
 
       - name: Install conformance referee
         run: npm install -g "$CONFORMANCE_PACKAGE"
+
+      - name: Check baseline only shrinks (server)
+        shell: bash
+        env:
+          CONFORMANCE_SPEC_VERSION: ${{ matrix.spec }}
+        run: |
+          set -e
+          BASELINE="${CONFORMANCE_BASELINE}"
+          case "${CONFORMANCE_SPEC_VERSION}" in
+          2026-07-28) BASELINE="tests/conformance/baseline-2026-07-28.yaml" ;;
+          2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
+          esac
+          bash scripts/run-conformance.sh baseline-check \
+            <(git show HEAD^:"${BASELINE}" 2>/dev/null || cat "${BASELINE}") "${BASELINE}"
 
       - name: Run official conformance suite (server)
         shell: bash
@@ -132,6 +147,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: true
+          fetch-depth: 2
 
       - uses: actions/setup-node@v6
         with:
@@ -154,6 +170,20 @@ jobs:
       # client 模式由 referee 自带 per-scenario test server 驱动 C++ client
       # （URL 作 argv[1]，场景名经 MCP_CONFORMANCE_SCENARIO 下发），无需 TS
       # SDK 源码与 tsx。
+      - name: Check baseline only shrinks (client)
+        shell: bash
+        env:
+          CONFORMANCE_SPEC_VERSION: ${{ matrix.spec }}
+        run: |
+          set -e
+          BASELINE="${CONFORMANCE_BASELINE}"
+          case "${CONFORMANCE_SPEC_VERSION}" in
+          2026-07-28) BASELINE="tests/conformance/baseline-2026-07-28.yaml" ;;
+          2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
+          esac
+          bash scripts/run-conformance.sh baseline-check \
+            <(git show HEAD^:"${BASELINE}" 2>/dev/null || cat "${BASELINE}") "${BASELINE}"
+
       - name: Run official conformance suite (client)
         shell: bash
         env:
