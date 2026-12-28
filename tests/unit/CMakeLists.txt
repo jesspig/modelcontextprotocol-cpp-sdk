@@ -98,3 +98,7 @@ mcp_discover_tests(mcp-stress-tests)
 add_executable(mcp-uri-template-tests UriTemplateTests.cpp)
 target_link_libraries(mcp-uri-template-tests PRIVATE mcp-core mcp-test-support GTest::gtest_main)
 mcp_discover_tests(mcp-uri-template-tests)
+
+add_executable(mcp-events-tests EventsServerTests.cpp)
+target_link_libraries(mcp-events-tests PRIVATE mcp-core mcp-ext mcp-test-support GTest::gtest_main)
+mcp_discover_tests(mcp-events-tests)
