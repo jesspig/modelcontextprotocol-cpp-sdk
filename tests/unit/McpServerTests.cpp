@@ -3111,6 +3111,15 @@ RequestMeta MetaWithSampling() {
     return meta;
 }
 
+RequestMeta MetaWithSamplingTools() {
+    RequestMeta meta;
+    ClientCapabilities caps;
+    caps.sampling = SamplingCapability{};
+    caps.sampling->tools = SamplingToolsCapability{};
+    meta.client_capabilities = std::move(caps);
+    return meta;
+}
+
 ToolOptions MakeRequiredTaskToolOptions() {
     ToolOptions opts = MakeTaskToolOptions();
     opts.execution->task_support = TaskSupport::Required;
@@ -3688,6 +3697,108 @@ TEST(McpServerTest, SamplingInputWithoutCapabilityRejects32021) {
     ASSERT_TRUE(declared.Contains("inputRequests"));
 
     CloseModernTaskEnv(env);
+}
+
+TEST(McpServerTest, SamplingToolsInputWithoutCapabilityRejects32021) {
+    auto env = MakeBareModernTaskEnv();
+
+    env.server->RegisterTool("needs_sampling_tools",
+        ToolOptions{}.Description("requires sampling with tools"),
+        std::function<CallToolResult(const Ctx&)>([](const Ctx&) {
+            SamplingMessage message;
+            message.role = "user";
+            TextContent content;
+            content.text = "Look up the capital";
+            message.content = std::move(content);
+            CreateMessageRequestParams sampling_params;
+            sampling_params.messages.push_back(std::move(message));
+            sampling_params.max_tokens = 16;
+            sampling_params.tools =
+                JsonValue::Parse(R"([{"name":"lookup","inputSchema":{"type":"object"}}])");
+            sampling_params.tool_choice = JsonValue::Parse(R"({"mode":"auto"})");
+            CallToolResult result;
+            InputRequiredResult ir;
+            ir.input_requests["message"] = MakeInputRequestForSampling(sampling_params);
+            result.input_required = std::move(ir);
+            return result;
+        }));
+
+    CallToolRequestParams params;
+    params.name = "needs_sampling_tools";
+    auto missing = SendBareRequest(env.client, methods::kCallTool,
+        SerializeCallToolRequestParams(params));
+    ASSERT_TRUE(missing.Contains("code"));
+    EXPECT_EQ(missing["code"].GetInt(), int64_t(-32021));
+    auto* required = missing.Find("data");
+    ASSERT_NE(required, nullptr);
+    auto* required_caps = required->Find("requiredCapabilities");
+    ASSERT_NE(required_caps, nullptr);
+    ASSERT_NE(required_caps->Find("sampling"), nullptr);
+    EXPECT_TRUE(required_caps->Find("sampling")->IsObject());
+
+    auto without_tools = SendBareRequest(env.client, methods::kCallTool,
+        SerializeCallToolRequestParams(params), MetaWithSampling());
+    ASSERT_TRUE(without_tools.Contains("code"));
+    EXPECT_EQ(without_tools["code"].GetInt(), int64_t(-32021));
+    auto* tools_data = without_tools.Find("data");
+    ASSERT_NE(tools_data, nullptr);
+    auto* tools_required = tools_data->Find("requiredCapabilities");
+    ASSERT_NE(tools_required, nullptr);
+    auto* tools_sampling = tools_required->Find("sampling");
+    ASSERT_NE(tools_sampling, nullptr);
+    ASSERT_NE(tools_sampling->Find("tools"), nullptr);
+    EXPECT_TRUE(tools_sampling->Find("tools")->IsObject());
+
+    auto declared = SendBareRequest(env.client, methods::kCallTool,
+        SerializeCallToolRequestParams(params), MetaWithSamplingTools());
+    ASSERT_FALSE(declared.Contains("code"));
+    EXPECT_EQ(declared["resultType"].GetString(), "input_required");
+
+    CloseModernTaskEnv(env);
+}
+
+TEST(McpServerTest, SamplingToolsInputPassesInLegacyEra) {
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions sopts;
+    sopts.server_info = Implementation{"test-server", "1.0.0"};
+    sopts.protocol_version = std::string(kLegacyProtocolVersion);
+    auto server = McpServer::Create(std::move(pair.server), sopts);
+    server->RegisterTool("legacy_sampling_tools",
+        ToolOptions{}.Description("legacy sampling with tools"),
+        std::function<CallToolResult(const Ctx&)>([](const Ctx&) {
+            CreateMessageRequestParams sampling_params;
+            sampling_params.max_tokens = 16;
+            sampling_params.tools = JsonValue::Parse(R"([{"name":"lookup"}])");
+            CallToolResult result;
+            InputRequiredResult ir;
+            ir.input_requests["message"] = MakeInputRequestForSampling(sampling_params);
+            result.input_required = std::move(ir);
+            return result;
+        }));
+
+    auto client = std::make_shared<McpSessionHandler>(
+        std::move(pair.client), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    client->Start();
+
+    InitializeRequestParams iparams;
+    iparams.protocol_version = std::string(kLegacyProtocolVersion);
+    iparams.client_info = Implementation{"test-client", "1.0"};
+    auto init_future = client->SendRequest(methods::kInitialize,
+        SerializeInitializeRequestParams(iparams), {},
+        std::chrono::milliseconds(2000));
+    ASSERT_EQ(init_future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+    ASSERT_FALSE(init_future.get().Contains("code"));
+    client->SendNotification(notifications::kInitialized);
+
+    CallToolRequestParams params;
+    params.name = "legacy_sampling_tools";
+    auto resp = SendBareRequest(client, methods::kCallTool,
+        SerializeCallToolRequestParams(params));
+    ASSERT_FALSE(resp.Contains("code"));
+    EXPECT_EQ(resp["resultType"].GetString(), "input_required");
+
+    server->Close();
+    client->Close();
 }
 
 TEST(McpServerTest, SamplingInputWithoutCapabilityPassesInLegacyEra) {

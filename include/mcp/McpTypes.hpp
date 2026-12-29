@@ -239,6 +239,9 @@ struct CreateMessageRequestParams {
     int64_t max_tokens;
     std::optional<std::string> stop_reason;
     std::optional<std::string> model_preference;
+    std::optional<JsonValue> tools;
+    std::optional<JsonValue> tool_choice;
+    std::optional<std::string> include_context;
 };
 
 struct ListRootsRequestParams {};

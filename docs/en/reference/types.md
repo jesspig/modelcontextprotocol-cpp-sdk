@@ -88,7 +88,8 @@ All of the above is declared in `include/mcp/Meta.hpp`.
 |---|---|---|---|
 | `ToolsCapability` / `PromptsCapability` / `RootsCapability` | `struct { std::optional<bool> list_changed; }` | `nullopt` | Identical shape |
 | `ResourcesCapability` | `struct { optional<bool> subscribe; optional<bool> list_changed; }` | `nullopt` | The only one carrying `subscribe` |
-| `SamplingCapability` / `EmptyCapability` | `struct {}` | — | Empty markers; `LoggingCapability`, `TasksCapability`, `SubscriptionsCapability`, `CompletionsCapability` are aliases of `EmptyCapability` |
+| `SamplingCapability` / `SamplingToolsCapability` | `struct { std::optional<SamplingToolsCapability> tools; }` / `struct {}` | `nullopt` | SEP-1577 sampling tools capability; omitting `tools` preserves legacy behavior |
+| `EmptyCapability` | `struct {}` | — | `LoggingCapability`, `TasksCapability`, `SubscriptionsCapability`, `CompletionsCapability` are aliases of `EmptyCapability` |
 | `ElicitationCapability` | `struct { std::optional<JsonValue> form; std::optional<JsonValue> url; }` | `nullopt` | Declares supported elicitation shapes |
 | `kTasksExtensionId` / `kSkillsExtensionId` | `inline constexpr std::string_view` | `"io.modelcontextprotocol/tasks"` / `".../skills"` | Extension declaration keys |
 | `TasksExtensionSettings` / `SkillsExtensionSettings` | `struct {}` / `struct { bool directory_read{false}; }` | `false` | Extension settings bodies |
@@ -166,7 +167,7 @@ All of the above is declared in `include/mcp/McpTypes.hpp`; the two places where
 | `FileRef` | `struct { std::string uri; int64_t offset{0}; int64_t length{0}; }` | `0` | `x-mcp-fileref` argument; zero-valued fields are omitted during serialisation |
 | `SubscriptionFilter` | `struct { optional<bool> tools_list_changed/prompts_list_changed/resources_list_changed; vector<string> resource_subscriptions; vector<string> task_ids; }` | `nullopt` / `{}` | `subscriptions/listen` filter; `task_ids` maps to the `taskIds` wire field and filters modern task notifications |
 | `SubscriptionsListenRequestParams` | `struct { SubscriptionFilter notifications; optional<RequestMeta> meta; }` | — | Listen-subscription input |
-| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; }` / `struct { role; ContentVariant content; }` | `max_tokens` required | `sampling/*` is deprecated (SEP-2577); the types remain |
+| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; }` | `max_tokens` required; new fields `nullopt` | SEP-1577 `tools`/`toolChoice` with `sampling.tools` capability gate (Class A, zero behavior change by default); `sampling/*` is deprecated (SEP-2577); the types remain |
 | `SetLevelRequestParams` | `struct { LoggingLevel level; }` | — | Input of `logging/setLevel` |
 | `LoggingMessageNotificationParams` | `struct { LoggingLevel level; optional<string> logger; JsonValue data; }` | `logger = nullopt` | `notifications/message` |
 | `ProgressNotificationParams` | `struct { ProgressToken progress_token; double progress; optional<double> total; optional<string> message; }` | — | Argument of the `on_progress` callback |

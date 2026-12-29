@@ -937,6 +937,22 @@ void McpClient::InstallSamplingHandler() {
             }
             CreateMessageRequestParams params;
             if (req.params) params = DeserializeCreateMessageRequestParams(*req.params);
+            if (params.tools || params.tool_choice) {
+                const auto& caps = options_.capabilities;
+                if (!caps || !caps->sampling || !caps->sampling->tools) {
+                    JsonValue sampling(JsonValue::object_tag);
+                    sampling[detail::kTools] = JsonValue(JsonValue::object_tag);
+                    JsonValue required(JsonValue::object_tag);
+                    required[detail::kSampling] = std::move(sampling);
+                    JsonValue data(JsonValue::object_tag);
+                    data[detail::kRequiredCapabilities] = std::move(required);
+                    p.set_exception(std::make_exception_ptr(
+                        McpError(McpErrorCode::MissingRequiredClientCapability,
+                            "Missing required client capability: sampling.tools",
+                            std::move(data))));
+                    return;
+                }
+            }
             try {
                 auto result = (*sampling_handler_)(params);
                 p.set_value(SerializeCreateMessageResult(result));

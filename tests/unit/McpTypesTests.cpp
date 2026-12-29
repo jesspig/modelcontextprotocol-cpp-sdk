@@ -277,6 +277,53 @@ TEST(McpTypesTest, ClientCapabilitiesRoundTrip) {
     EXPECT_TRUE(caps2.elicitation.has_value());
 }
 
+TEST(McpTypesTest, ClientCapabilitiesSamplingToolsRoundTrip) {
+    ClientCapabilities caps;
+    caps.sampling = SamplingCapability{};
+    caps.sampling->tools = SamplingToolsCapability{};
+
+    auto jv = SerializeClientCapabilities(caps);
+    auto* sampling = jv.Find("sampling");
+    ASSERT_NE(sampling, nullptr);
+    auto* tools = sampling->Find("tools");
+    ASSERT_NE(tools, nullptr);
+    EXPECT_TRUE(tools->IsObject());
+
+    auto caps2 = DeserializeClientCapabilities(jv);
+    ASSERT_TRUE(caps2.sampling.has_value());
+    ASSERT_TRUE(caps2.sampling->tools.has_value());
+}
+
+TEST(McpTypesTest, CreateMessageRequestParamsSamplingToolsRoundTrip) {
+    CreateMessageRequestParams params;
+    params.max_tokens = 128;
+    params.tools = JsonValue::Parse(R"([{"name":"lookup","inputSchema":{"type":"object"}}])");
+    params.tool_choice = JsonValue::Parse(R"({"mode":"required"})");
+    params.include_context = "none";
+
+    auto jv = SerializeCreateMessageRequestParams(params);
+    ASSERT_NE(jv.Find("tools"), nullptr);
+    EXPECT_TRUE(jv.Find("tools")->IsArray());
+    ASSERT_NE(jv.Find("toolChoice"), nullptr);
+    EXPECT_EQ((*jv.Find("toolChoice"))["mode"].GetString(), "required");
+    ASSERT_NE(jv.Find("includeContext"), nullptr);
+    EXPECT_EQ(jv.Find("includeContext")->GetString(), "none");
+
+    auto p2 = DeserializeCreateMessageRequestParams(jv);
+    ASSERT_TRUE(p2.tools.has_value());
+    ASSERT_TRUE(p2.tool_choice.has_value());
+    ASSERT_TRUE(p2.include_context.has_value());
+    EXPECT_EQ(*p2.include_context, "none");
+    EXPECT_EQ(SerializeCreateMessageRequestParams(p2).Dump(), jv.Dump());
+
+    CreateMessageRequestParams minimal;
+    minimal.max_tokens = 16;
+    auto bare = SerializeCreateMessageRequestParams(minimal);
+    EXPECT_FALSE(bare.Contains("tools"));
+    EXPECT_FALSE(bare.Contains("toolChoice"));
+    EXPECT_FALSE(bare.Contains("includeContext"));
+}
+
 TEST(McpTypesTest, CapabilitiesRejectNonObject) {
     auto expect_deserialize_failed = [](auto&& deserialize) {
         try {

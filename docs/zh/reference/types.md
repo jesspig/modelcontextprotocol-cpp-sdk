@@ -88,7 +88,8 @@
 |---|---|---|---|
 | `ToolsCapability` / `PromptsCapability` / `RootsCapability` | `struct { std::optional<bool> list_changed; }` | `nullopt` | 三者结构相同 |
 | `ResourcesCapability` | `struct { optional<bool> subscribe; optional<bool> list_changed; }` | `nullopt` | 唯一带 `subscribe` |
-| `SamplingCapability` / `EmptyCapability` | `struct {}` | — | 空标记；`LoggingCapability`、`TasksCapability`、`SubscriptionsCapability`、`CompletionsCapability` 均为 `EmptyCapability` 别名 |
+| `SamplingCapability` / `SamplingToolsCapability` | `struct { std::optional<SamplingToolsCapability> tools; }` / `struct {}` | `nullopt` | SEP-1577 采样工具能力声明，`tools` 缺省等价旧行为 |
+| `EmptyCapability` | `struct {}` | — | `LoggingCapability`、`TasksCapability`、`SubscriptionsCapability`、`CompletionsCapability` 均为其别名 |
 | `ElicitationCapability` | `struct { std::optional<JsonValue> form; std::optional<JsonValue> url; }` | `nullopt` | 声明支持的 elicitation 形态 |
 | `kTasksExtensionId` / `kSkillsExtensionId` | `inline constexpr std::string_view` | `"io.modelcontextprotocol/tasks"` / `".../skills"` | 扩展声明键 |
 | `TasksExtensionSettings` / `SkillsExtensionSettings` | `struct {}` / `struct { bool directory_read{false}; }` | `false` | 扩展设置体 |
@@ -166,7 +167,7 @@
 | `FileRef` | `struct { std::string uri; int64_t offset{0}; int64_t length{0}; }` | `0` | `x-mcp-fileref` 参数；序列化时 `0` 值字段被省略 |
 | `SubscriptionFilter` | `struct { optional<bool> tools_list_changed/prompts_list_changed/resources_list_changed; vector<string> resource_subscriptions; vector<string> task_ids; }` | `nullopt` / `{}` | `subscriptions/listen` 过滤器；`task_ids` 线格式为 `taskIds`，用于 modern 任务通知筛选 |
 | `SubscriptionsListenRequestParams` | `struct { SubscriptionFilter notifications; optional<RequestMeta> meta; }` | — | 监听订阅入参 |
-| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; }` / `struct { role; ContentVariant content; }` | `max_tokens` 必填 | `sampling/*` 已废弃（SEP-2577），类型仍保留 |
+| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; }` | `max_tokens` 必填；新增字段均 `nullopt` | SEP-1577 新增 `tools`/`toolChoice` 与 `sampling.tools` 能力门，A 类默认零行为变化；`sampling/*` 已废弃（SEP-2577），类型仍保留 |
 | `SetLevelRequestParams` | `struct { LoggingLevel level; }` | — | `logging/setLevel` 入参 |
 | `LoggingMessageNotificationParams` | `struct { LoggingLevel level; optional<string> logger; JsonValue data; }` | `logger = nullopt` | `notifications/message` |
 | `ProgressNotificationParams` | `struct { ProgressToken progress_token; double progress; optional<double> total; optional<string> message; }` | — | `on_progress` 回调入参 |
