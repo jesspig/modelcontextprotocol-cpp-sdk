@@ -113,7 +113,6 @@ inline Point DoublePoint(const Point& point) {
     U256 z2 = MulMod(point.z, point.z, kP);
     U256 z4 = MulMod(z2, z2, kP);
     U256 m = SubMod(x2, z4, kP);
-    m = AddMod(m, m, kP);
     m = AddMod(AddMod(m, m, kP), m, kP);
     U256 x3 = SubMod(MulMod(m, m, kP), AddMod(s, s, kP), kP);
     U256 yy2 = MulMod(yy, yy, kP);
