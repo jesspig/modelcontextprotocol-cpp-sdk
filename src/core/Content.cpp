@@ -264,6 +264,57 @@ ResourceLink DeserializeResourceLink(const JsonValue& j) {
     return v;
 }
 
+JsonValue SerializeToolUseContent(const ToolUseContent& v) {
+    JsonValue obj(JsonValue::object_tag);
+    obj[detail::kType] = JsonValue(v.type);
+    obj[detail::kId] = JsonValue(v.id);
+    obj[detail::kName] = JsonValue(v.name);
+    obj[detail::kInput] = v.input;
+    detail::SerializeOptional(obj, detail::kMeta, v.meta);
+    return obj;
+}
+
+ToolUseContent DeserializeToolUseContent(const JsonValue& j) {
+    ToolUseContent v;
+    v.id = j[detail::kId].GetString();
+    v.name = j[detail::kName].GetString();
+    auto* input = j.Find(detail::kInput);
+    if (!input || !input->IsObject())
+        throw McpError(McpErrorCode::DeserializeFailed,
+            "ToolUseContent: field 'input' expected object");
+    v.input = *input;
+    detail::DeserializeOptional(j, detail::kMeta, v.meta);
+    return v;
+}
+
+JsonValue SerializeToolResultContent(const ToolResultContent& v) {
+    JsonValue obj(JsonValue::object_tag);
+    obj[detail::kType] = JsonValue(v.type);
+    obj[detail::kToolUseId] = JsonValue(v.tool_use_id);
+    JsonValue::Array arr;
+    for (const auto& c : v.content) arr.push_back(SerializeContentVariant(c));
+    obj[detail::kContent] = JsonValue(std::move(arr));
+    detail::SerializeOptional(obj, detail::kIsError, v.is_error);
+    detail::SerializeOptional(obj, detail::kStructuredContent, v.structured_content);
+    detail::SerializeOptional(obj, detail::kMeta, v.meta);
+    return obj;
+}
+
+ToolResultContent DeserializeToolResultContent(const JsonValue& j) {
+    ToolResultContent v;
+    v.tool_use_id = j[detail::kToolUseId].GetString();
+    auto* content = j.Find(detail::kContent);
+    if (!content || !content->IsArray())
+        throw McpError(McpErrorCode::DeserializeFailed,
+            "ToolResultContent: field 'content' expected array");
+    for (const auto& c : content->GetArray())
+        v.content.push_back(DeserializeContentVariant(c));
+    detail::DeserializeOptional(j, detail::kIsError, v.is_error);
+    detail::DeserializeOptional(j, detail::kStructuredContent, v.structured_content);
+    detail::DeserializeOptional(j, detail::kMeta, v.meta);
+    return v;
+}
+
 JsonValue SerializeContentVariant(const ContentVariant& content) {
     return std::visit([](const auto& v) -> JsonValue {
         using T = std::decay_t<decltype(v)>;
@@ -275,8 +326,12 @@ JsonValue SerializeContentVariant(const ContentVariant& content) {
             return SerializeAudioContent(v);
         else if constexpr (std::is_same_v<T, EmbeddedResource>)
             return SerializeEmbeddedResource(v);
-        else
+        else if constexpr (std::is_same_v<T, ResourceLink>)
             return SerializeResourceLink(v);
+        else if constexpr (std::is_same_v<T, ToolUseContent>)
+            return SerializeToolUseContent(v);
+        else
+            return SerializeToolResultContent(v);
     }, content);
 }
 
@@ -287,6 +342,8 @@ ContentVariant DeserializeContentVariant(const JsonValue& j) {
     if (type == "audio")         return DeserializeAudioContent(j);
     if (type == "resource")      return DeserializeEmbeddedResource(j);
     if (type == "resource_link") return DeserializeResourceLink(j);
+    if (type == "tool_use")      return DeserializeToolUseContent(j);
+    if (type == "tool_result")   return DeserializeToolResultContent(j);
     throw McpError(McpErrorCode::DeserializeFailed,
         std::string("unknown Content type: ") + type);
 }

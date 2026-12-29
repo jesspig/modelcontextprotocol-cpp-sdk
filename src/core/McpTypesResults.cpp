@@ -524,7 +524,13 @@ ElicitResult DeserializeElicitResult(const JsonValue& j) {
 JsonValue SerializeCreateMessageResult(const CreateMessageResult& v) {
     JsonValue obj(JsonValue::object_tag);
     obj[detail::kRole] = JsonValue(v.role);
-    obj[detail::kContent] = SerializeContentVariant(v.content);
+    if (v.contents) {
+        JsonValue::Array arr;
+        for (const auto& c : *v.contents) arr.push_back(SerializeContentVariant(c));
+        obj[detail::kContent] = JsonValue(std::move(arr));
+    } else {
+        obj[detail::kContent] = SerializeContentVariant(v.content);
+    }
     obj["model"] = JsonValue(v.model);
     obj[detail::kResultType] = SerializeResultType(v.result_type);
     detail::SerializeOptional(obj, detail::kStopReason, v.stop_reason);

@@ -62,7 +62,8 @@
 | `ImageContent` / `AudioContent` | `struct { type("image"/"audio"); data; mime_type; optional<annotations>; optional<meta>; }` | `type` 内置 | `mime_type` **非** optional |
 | `EmbeddedResource` | `struct { type("resource"); ResourceContents resource; optional<annotations>; optional<meta>; }` | — | 内嵌资源 |
 | `ResourceLink` | `struct { type("resource_link"); uri; name; optional<title/description/mime_type/size>; vector<Icon> icons; optional<annotations>; optional<meta>; }` | — | 资源链接 |
-| `ContentVariant` | `std::variant<TextContent, ImageContent, AudioContent, EmbeddedResource, ResourceLink>` | — | `CallToolResult::content` 的元素类型 |
+| `ContentVariant` | `std::variant<TextContent, ImageContent, AudioContent, EmbeddedResource, ResourceLink, ToolUseContent, ToolResultContent>` | — | 内容块联合类型；工具内容块追加在末尾，既有替代项索引不变 |
+| `ToolUseContent` / `ToolResultContent` | `struct { string type="tool_use"; string id/name; JsonValue input; optional<JsonValue> meta; }` / `struct { string type="tool_result"; string tool_use_id; vector<ContentVariant> content; optional<bool> is_error; optional<JsonValue> structured_content/meta; }` | — | 2026-07-28 工具内容块，`toolUseId` 匹配 `ToolUseContent::id` |
 
 全部符号声明在 `include/mcp/Content.hpp`。
 
@@ -167,7 +168,7 @@
 | `FileRef` | `struct { std::string uri; int64_t offset{0}; int64_t length{0}; }` | `0` | `x-mcp-fileref` 参数；序列化时 `0` 值字段被省略 |
 | `SubscriptionFilter` | `struct { optional<bool> tools_list_changed/prompts_list_changed/resources_list_changed; vector<string> resource_subscriptions; vector<string> task_ids; }` | `nullopt` / `{}` | `subscriptions/listen` 过滤器；`task_ids` 线格式为 `taskIds`，用于 modern 任务通知筛选 |
 | `SubscriptionsListenRequestParams` | `struct { SubscriptionFilter notifications; optional<RequestMeta> meta; }` | — | 监听订阅入参 |
-| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; }` | `max_tokens` 必填；新增字段均 `nullopt` | SEP-1577 新增 `tools`/`toolChoice` 与 `sampling.tools` 能力门，A 类默认零行为变化；`sampling/*` 已废弃（SEP-2577），类型仍保留 |
+| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; optional<vector<ContentVariant>> contents; }` | `max_tokens` 必填；新增字段均 `nullopt` | SEP-1577 新增 `tools`/`toolChoice`、`sampling.tools` 能力门与内容数组（单块输出保持兼容），A 类默认零行为变化；`sampling/*` 已废弃（SEP-2577），类型仍保留 |
 | `SetLevelRequestParams` | `struct { LoggingLevel level; }` | — | `logging/setLevel` 入参 |
 | `LoggingMessageNotificationParams` | `struct { LoggingLevel level; optional<string> logger; JsonValue data; }` | `logger = nullopt` | `notifications/message` |
 | `ProgressNotificationParams` | `struct { ProgressToken progress_token; double progress; optional<double> total; optional<string> message; }` | — | `on_progress` 回调入参 |
@@ -190,7 +191,7 @@
 | `InitializeResult` | `struct : Result { std::string protocol_version; ServerCapabilities capabilities; Implementation server_info; optional<string> instructions; }` | 前三必填 | 握手结果 |
 | `DiscoverResult` | `struct : Result { vector<string> supported_versions; ServerCapabilities capabilities; Implementation server_info; optional<string> instructions; optional<CacheHint> cache_hint; }` | — | `server/discover` 结果 |
 | `SkillsListResult` / `SkillsGetResult` / `ReadDirectoryResult` / `DirectoryChild` | `struct : Result { …; optional<int64_t> ttl_ms; optional<string> cache_scope; }` 等 | `nullopt` | 技能与目录浏览结果，缓存字段用 `ttl_ms`/`cache_scope` 而非 `CacheHint` |
-| `CreateMessageResult` / `ListRootsResult` / `Root` | `struct : Result { role; ContentVariant content; string model; optional<stop_reason>; }` / `{ vector<Root> roots; }` / `{ uri; optional<name>; }` | — | 已废弃能力的类型 |
+| `CreateMessageResult` / `ListRootsResult` / `Root` | `struct : Result { role; ContentVariant content; optional<vector<ContentVariant>> contents; string model; optional<stop_reason>; }` / `{ vector<Root> roots; }` / `{ uri; optional<name>; }` | — | 已废弃能力的类型 |
 
 全部声明在 `include/mcp/McpTypes.hpp`。
 

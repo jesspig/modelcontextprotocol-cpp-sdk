@@ -62,7 +62,8 @@ All of the above is declared in `include/mcp/JsonRpc.hpp`.
 | `ImageContent` / `AudioContent` | `struct { type("image"/"audio"); data; mime_type; optional<annotations>; optional<meta>; }` | `type` built in | `mime_type` is **not** optional |
 | `EmbeddedResource` | `struct { type("resource"); ResourceContents resource; optional<annotations>; optional<meta>; }` | — | Embedded resource |
 | `ResourceLink` | `struct { type("resource_link"); uri; name; optional<title/description/mime_type/size>; vector<Icon> icons; optional<annotations>; optional<meta>; }` | — | Resource link |
-| `ContentVariant` | `std::variant<TextContent, ImageContent, AudioContent, EmbeddedResource, ResourceLink>` | — | Element type of `CallToolResult::content` |
+| `ContentVariant` | `std::variant<TextContent, ImageContent, AudioContent, EmbeddedResource, ResourceLink, ToolUseContent, ToolResultContent>` | — | Content block union; tool blocks appended last so existing alternative indices stay stable |
+| `ToolUseContent` / `ToolResultContent` | `struct { string type="tool_use"; string id/name; JsonValue input; optional<JsonValue> meta; }` / `struct { string type="tool_result"; string tool_use_id; vector<ContentVariant> content; optional<bool> is_error; optional<JsonValue> structured_content/meta; }` | — | 2026-07-28 tool content blocks; `toolUseId` matches `ToolUseContent::id` |
 
 All of the above is declared in `include/mcp/Content.hpp`.
 
@@ -167,7 +168,7 @@ All of the above is declared in `include/mcp/McpTypes.hpp`; the two places where
 | `FileRef` | `struct { std::string uri; int64_t offset{0}; int64_t length{0}; }` | `0` | `x-mcp-fileref` argument; zero-valued fields are omitted during serialisation |
 | `SubscriptionFilter` | `struct { optional<bool> tools_list_changed/prompts_list_changed/resources_list_changed; vector<string> resource_subscriptions; vector<string> task_ids; }` | `nullopt` / `{}` | `subscriptions/listen` filter; `task_ids` maps to the `taskIds` wire field and filters modern task notifications |
 | `SubscriptionsListenRequestParams` | `struct { SubscriptionFilter notifications; optional<RequestMeta> meta; }` | — | Listen-subscription input |
-| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; }` | `max_tokens` required; new fields `nullopt` | SEP-1577 `tools`/`toolChoice` with `sampling.tools` capability gate (Class A, zero behavior change by default); `sampling/*` is deprecated (SEP-2577); the types remain |
+| `CreateMessageRequestParams` / `SamplingMessage` | `struct { vector<SamplingMessage> messages; int64_t max_tokens; optional<string> stop_reason/model_preference; optional<JsonValue> tools/tool_choice; optional<string> include_context; }` / `struct { role; ContentVariant content; optional<vector<ContentVariant>> contents; }` | `max_tokens` required; new fields `nullopt` | SEP-1577 `tools`/`toolChoice`, `sampling.tools` capability gate and content arrays (single-block wire format unchanged), Class A with zero behavior change by default; `sampling/*` is deprecated (SEP-2577); the types remain |
 | `SetLevelRequestParams` | `struct { LoggingLevel level; }` | — | Input of `logging/setLevel` |
 | `LoggingMessageNotificationParams` | `struct { LoggingLevel level; optional<string> logger; JsonValue data; }` | `logger = nullopt` | `notifications/message` |
 | `ProgressNotificationParams` | `struct { ProgressToken progress_token; double progress; optional<double> total; optional<string> message; }` | — | Argument of the `on_progress` callback |
@@ -190,7 +191,7 @@ All of the above is declared in `include/mcp/McpTypes.hpp`.
 | `InitializeResult` | `struct : Result { std::string protocol_version; ServerCapabilities capabilities; Implementation server_info; optional<string> instructions; }` | first three mandatory | Handshake result |
 | `DiscoverResult` | `struct : Result { vector<string> supported_versions; ServerCapabilities capabilities; Implementation server_info; optional<string> instructions; optional<CacheHint> cache_hint; }` | — | `server/discover` result |
 | `SkillsListResult` / `SkillsGetResult` / `ReadDirectoryResult` / `DirectoryChild` | `struct : Result { …; optional<int64_t> ttl_ms; optional<string> cache_scope; }` and friends | `nullopt` | Skill and directory browsing results; caching uses `ttl_ms`/`cache_scope`, not `CacheHint` |
-| `CreateMessageResult` / `ListRootsResult` / `Root` | `struct : Result { role; ContentVariant content; string model; optional<stop_reason>; }` / `{ vector<Root> roots; }` / `{ uri; optional<name>; }` | — | Types of the deprecated capabilities |
+| `CreateMessageResult` / `ListRootsResult` / `Root` | `struct : Result { role; ContentVariant content; optional<vector<ContentVariant>> contents; string model; optional<stop_reason>; }` / `{ vector<Root> roots; }` / `{ uri; optional<name>; }` | — | Types of the deprecated capabilities |
 
 All of the above is declared in `include/mcp/McpTypes.hpp`.
 

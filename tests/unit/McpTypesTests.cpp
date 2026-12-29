@@ -1670,3 +1670,119 @@ TEST(McpTypesTest, FileRefOffsetNarrowingRejectsInvalidValues) {
     }
     EXPECT_TRUE(length_type_rejected);
 }
+
+TEST(McpTypesTest, ToolUseAndToolResultContentRoundTrip) {
+    ToolUseContent use;
+    use.id = "call_1";
+    use.name = "lookup";
+    use.input = JsonValue::Parse(R"({"query":"capital"})");
+    JsonValue use_json = SerializeContentVariant(use);
+    EXPECT_EQ(use_json["type"].GetString(), "tool_use");
+    EXPECT_EQ(use_json["id"].GetString(), "call_1");
+    EXPECT_EQ(use_json["name"].GetString(), "lookup");
+    auto use_variant = DeserializeContentVariant(use_json);
+    auto* use2 = std::get_if<ToolUseContent>(&use_variant);
+    ASSERT_NE(use2, nullptr);
+    EXPECT_EQ(use2->id, "call_1");
+    EXPECT_EQ(use2->name, "lookup");
+    EXPECT_EQ(use2->input.Dump(), use.input.Dump());
+
+    ToolResultContent result;
+    result.tool_use_id = "call_1";
+    TextContent text;
+    text.text = "Paris";
+    result.content.push_back(std::move(text));
+    result.is_error = false;
+    result.structured_content = JsonValue::Parse(R"({"capital":"Paris"})");
+    JsonValue result_json = SerializeContentVariant(result);
+    EXPECT_EQ(result_json["type"].GetString(), "tool_result");
+    EXPECT_EQ(result_json["toolUseId"].GetString(), "call_1");
+    ASSERT_TRUE(result_json["content"].IsArray());
+    auto result_variant = DeserializeContentVariant(result_json);
+    auto* result2 = std::get_if<ToolResultContent>(&result_variant);
+    ASSERT_NE(result2, nullptr);
+    EXPECT_EQ(result2->tool_use_id, "call_1");
+    ASSERT_EQ(result2->content.size(), 1u);
+    auto* inner = std::get_if<TextContent>(&result2->content[0]);
+    ASSERT_NE(inner, nullptr);
+    EXPECT_EQ(inner->text, "Paris");
+    ASSERT_TRUE(result2->is_error.has_value());
+    EXPECT_FALSE(*result2->is_error);
+    ASSERT_TRUE(result2->structured_content.has_value());
+    EXPECT_EQ(result2->structured_content->Dump(), result.structured_content->Dump());
+
+    bool rejected = false;
+    try {
+        (void)DeserializeContentVariant(
+            JsonValue::Parse(R"({"type":"tool_use","id":"x","name":"y","input":[]})"));
+    } catch (const McpError& e) {
+        rejected = true;
+        EXPECT_EQ(e.Code(), McpErrorCode::DeserializeFailed);
+    }
+    EXPECT_TRUE(rejected);
+    rejected = false;
+    try {
+        (void)DeserializeContentVariant(
+            JsonValue::Parse(R"({"type":"tool_result","toolUseId":"x","content":{}})"));
+    } catch (const McpError& e) {
+        rejected = true;
+        EXPECT_EQ(e.Code(), McpErrorCode::DeserializeFailed);
+    }
+    EXPECT_TRUE(rejected);
+}
+
+TEST(McpTypesTest, SamplingContentArrayRoundTrip) {
+    ToolUseContent use;
+    use.id = "call_1";
+    use.name = "lookup";
+    use.input = JsonValue(JsonValue::object_tag);
+    TextContent text;
+    text.text = "thinking";
+
+    SamplingMessage msg;
+    msg.role = "assistant";
+    msg.content = use;
+    msg.contents = std::vector<ContentVariant>{text, use};
+    JsonValue msg_json = SerializeSamplingMessage(msg);
+    ASSERT_TRUE(msg_json["content"].IsArray());
+    ASSERT_EQ(msg_json["content"].GetArray().size(), 2u);
+    EXPECT_EQ(msg_json["content"].GetArray()[0]["type"].GetString(), "text");
+    EXPECT_EQ(msg_json["content"].GetArray()[1]["type"].GetString(), "tool_use");
+    auto msg2 = DeserializeSamplingMessage(msg_json);
+    ASSERT_TRUE(msg2.contents.has_value());
+    ASSERT_EQ(msg2.contents->size(), 2u);
+    auto* first = std::get_if<TextContent>(&msg2.content);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->text, "thinking");
+
+    SamplingMessage single;
+    single.role = "user";
+    single.content = text;
+    auto single_json = SerializeSamplingMessage(single);
+    EXPECT_TRUE(single_json["content"].IsObject());
+    auto single2 = DeserializeSamplingMessage(single_json);
+    EXPECT_FALSE(single2.contents.has_value());
+
+    ToolResultContent tool_result;
+    tool_result.tool_use_id = "call_1";
+    tool_result.content.push_back(text);
+    CreateMessageResult result;
+    result.role = "assistant";
+    result.model = "test-model";
+    result.content = use;
+    result.contents = std::vector<ContentVariant>{use, tool_result};
+    JsonValue result_json = SerializeCreateMessageResult(result);
+    ASSERT_TRUE(result_json["content"].IsArray());
+    ASSERT_EQ(result_json["content"].GetArray().size(), 2u);
+    EXPECT_EQ(result_json["content"].GetArray()[1]["type"].GetString(), "tool_result");
+    JsonValue ir_json = MakeInputResponseFromCreateMessageResult(result);
+    ASSERT_TRUE(ir_json["content"].IsArray());
+    EXPECT_EQ(ir_json["content"].Dump(), result_json["content"].Dump());
+
+    CreateMessageResult single_result;
+    single_result.role = "assistant";
+    single_result.model = "test-model";
+    single_result.content = text;
+    EXPECT_TRUE(SerializeCreateMessageResult(single_result)["content"].IsObject());
+    EXPECT_TRUE(MakeInputResponseFromCreateMessageResult(single_result)["content"].IsObject());
+}

@@ -183,14 +183,29 @@ ElicitRequestParams DeserializeElicitRequestParams(const JsonValue& j) {
 JsonValue SerializeSamplingMessage(const SamplingMessage& v) {
     JsonValue obj(JsonValue::object_tag);
     obj[detail::kRole] = JsonValue(v.role);
-    obj[detail::kContent] = SerializeContentVariant(v.content);
+    if (v.contents) {
+        JsonValue::Array arr;
+        for (const auto& c : *v.contents) arr.push_back(SerializeContentVariant(c));
+        obj[detail::kContent] = JsonValue(std::move(arr));
+    } else {
+        obj[detail::kContent] = SerializeContentVariant(v.content);
+    }
     return obj;
 }
 
 SamplingMessage DeserializeSamplingMessage(const JsonValue& j) {
     SamplingMessage v;
     v.role = j[detail::kRole].GetString();
-    v.content = DeserializeContentVariant(j[detail::kContent]);
+    const JsonValue& content = j[detail::kContent];
+    if (content.IsArray()) {
+        std::vector<ContentVariant> blocks;
+        for (const auto& c : content.GetArray())
+            blocks.push_back(DeserializeContentVariant(c));
+        if (!blocks.empty()) v.content = blocks.front();
+        v.contents = std::move(blocks);
+    } else {
+        v.content = DeserializeContentVariant(content);
+    }
     return v;
 }
 
@@ -290,7 +305,13 @@ JsonValue MakeInputResponseFromElicitResult(const ElicitResult& result) {
 JsonValue MakeInputResponseFromCreateMessageResult(const CreateMessageResult& result) {
     JsonValue obj(JsonValue::object_tag);
     obj[detail::kRole] = JsonValue(result.role);
-    obj[detail::kContent] = SerializeContentVariant(result.content);
+    if (result.contents) {
+        JsonValue::Array arr;
+        for (const auto& c : *result.contents) arr.push_back(SerializeContentVariant(c));
+        obj[detail::kContent] = JsonValue(std::move(arr));
+    } else {
+        obj[detail::kContent] = SerializeContentVariant(result.content);
+    }
     obj["model"] = JsonValue(result.model);
     detail::SerializeOptional(obj, detail::kStopReason, result.stop_reason);
     return obj;
