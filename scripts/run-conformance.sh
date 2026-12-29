@@ -16,6 +16,15 @@ EOF
 fi
 
 MODE="${1:-server}"
+BASELINE_CHECK_ARGS=()
+if [[ "${MODE}" == "baseline-check" && $# -ge 3 ]]; then
+    for arg in "$2" "$3"; do
+        case "$arg" in
+        /*) BASELINE_CHECK_ARGS+=("$arg") ;;
+        *) BASELINE_CHECK_ARGS+=("$(pwd)/${arg}") ;;
+        esac
+    done
+fi
 shift || true
 
 PORT="${PORT:-3010}"
@@ -92,6 +101,14 @@ parse_baseline_entries() {
 
 check_baseline_growth() {
     local old_file="$1" new_file="$2"
+    if [[ ! -r "${old_file}" ]]; then
+        echo "Error: baseline file is not readable: ${old_file}" >&2
+        return 1
+    fi
+    if [[ ! -r "${new_file}" ]]; then
+        echo "Error: baseline file is not readable: ${new_file}" >&2
+        return 1
+    fi
     local -A old_entries=()
     local key
     while IFS= read -r key; do
@@ -197,11 +214,11 @@ client)
     fi
     ;;
 baseline-check)
-    if [[ $# -lt 2 ]]; then
+    if [[ ${#BASELINE_CHECK_ARGS[@]} -lt 2 ]]; then
         echo "Usage: $0 baseline-check <old.yaml> <new.yaml>" >&2
         exit 2
     fi
-    check_baseline_growth "$1" "$2"
+    check_baseline_growth "${BASELINE_CHECK_ARGS[0]}" "${BASELINE_CHECK_ARGS[1]}"
     ;;
 *)
     echo "Usage: $0 [server|client|baseline-check] [extra conformance args...]"

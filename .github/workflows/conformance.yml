@@ -57,8 +57,14 @@ jobs:
           2026-07-28) BASELINE="tests/conformance/baseline-2026-07-28.yaml" ;;
           2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
           esac
-          bash scripts/run-conformance.sh baseline-check \
-            <(git show HEAD^:"${BASELINE}" 2>/dev/null || cat "${BASELINE}") "${BASELINE}"
+          BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "${BASE_REF}" ]]; then
+              echo "Error: unable to determine base ref for baseline check" >&2
+              exit 1
+          fi
+          OLD_BASELINE="$(mktemp)"
+          git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          bash scripts/run-conformance.sh baseline-check "${OLD_BASELINE}" "${BASELINE}"
 
       - name: Run official conformance suite (server)
         shell: bash
@@ -181,8 +187,14 @@ jobs:
           2026-07-28) BASELINE="tests/conformance/baseline-2026-07-28.yaml" ;;
           2025-11-25) BASELINE="tests/conformance/baseline-2025-11-25.yaml" ;;
           esac
-          bash scripts/run-conformance.sh baseline-check \
-            <(git show HEAD^:"${BASELINE}" 2>/dev/null || cat "${BASELINE}") "${BASELINE}"
+          BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "${BASE_REF}" ]]; then
+              echo "Error: unable to determine base ref for baseline check" >&2
+              exit 1
+          fi
+          OLD_BASELINE="$(mktemp)"
+          git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          bash scripts/run-conformance.sh baseline-check "${OLD_BASELINE}" "${BASELINE}"
 
       - name: Run official conformance suite (client)
         shell: bash
@@ -218,6 +230,8 @@ jobs:
     name: conformance extensions (zero baseline)
 
     runs-on: ubuntu-24.04
+
+    timeout-minutes: 120
 
     steps:
 
@@ -276,7 +290,7 @@ jobs:
               sleep 0.5
           done
           conformance server --url "http://localhost:${PORT}/mcp" \
-              --spec-version 2026-07-28 --force \
+              --requirements 2026-07-28 --force \
               --expected-failures tests/conformance/baseline-2026-07-28.yaml --verbose
       - name: Run skills extension scenarios
 
@@ -328,5 +342,3 @@ jobs:
               grep -qx 'server: \[\]' "${file}"
               grep -qx 'client: \[\]' "${file}"
           done
-          bash scripts/run-conformance.sh baseline-check \
-              tests/conformance/baseline-2026-07-28.yaml tests/conformance/baseline-2026-07-28.yaml
