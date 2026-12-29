@@ -60,6 +60,10 @@ wire 层三方法同时属于 2025 与 2026 方法集合（[WireCodec.cpp](../..
 
 结论：本 SDK 的任务扩展**核心 wire 契约与 schema 形状已对齐官方定义**，但 conformance 的 10 个 tasks 扩展场景仍有 26 项未通过（fixture 能力覆盖缺口，非 core MUST 回归）；已逐场景留证，等待后续补齐 fixture 后复跑，不写基线、不声称全绿。证据见 `.handoff/evidence/T-21/extensions-tasks-skills/` 与 `schema-positive-negative.md`。
 
+### 2026-12-29 复验（TMP/TEMP 重定向至构建内目录）
+
+将 `TMP`/`TEMP` 重定向到 `build/debug/mcp-tmp` 后，referee `@modelcontextprotocol/conformance@0.2.0` 的 server modern（`--requirements 2026-07-28`）实测 **197 passed / 0 failed**，10 个 tasks 扩展场景（`tasks-lifecycle` 9/0、`tasks-capability-negotiation` 5/0、`tasks-wire-fields` 4/0、`tasks-request-state-removal` 3/0、`tasks-mrtr-input` 4/0、`tasks-request-headers` 5/0、`tasks-dispatch-and-envelope` 9/0、`tasks-status-notifications` 0/0、`tasks-required-task-error` 3/0、`tasks-mrtr-composition` 2/0）全部 0 失败。此前 26 项失败根因为系统 Temp 目录拒绝 clang-cl 产物写独占临时文件（`task store: failed to persist task`），非源码或 fixture 缺陷；三份 per-leg 基线保持 0 条目。另核实 SEP-2663 与 referee 0.2.0 均无 `tasks/create` 线协议方法，任务创建由服务端对 `tools/call` 异步化决定，历史文档「未落地的 tasks/create 线协议方法」属误记。
+
 ## 独立 TasksExtension 适配层（T-17，Experimental）
 
 `include/mcp/ext/TasksExtension.hpp` 提供 TS 2.6.0 语义的独立适配层（默认关闭，`TasksExtensionOptions::enabled` 显式开启，仅 `2026-07-28` 时代服务），补齐 principal 绑定、能力门控 `-32021`（`data.requiredCapabilities.tasks`）、`CreateToolTask` 工具任务句柄与六方法生命周期；owner 与 `authorized_scopes` 双重归属校验，跨 principal 或 scope 不足统一 `InvalidParams`（`data.kind = "task"`）。工具名与参数绑定由扩展侧表维护，兼容未覆写 `BindTaskTool` 的 `InMemoryTaskStore`，并在 `tasks/get|update|cancel|result|list` 结果中注入 `toolName`/`toolArguments`；`ReclaimExpired`/`tasks/delete` 同步清理状态消息与绑定。底层 `IMcpTaskStore` 与 `FileTaskStore` 签名及终态 TTL 语义不变（A 类新增）；与 `McpServer`/`WireCodec`/conformance 的统一接线由 T-24 完成。
