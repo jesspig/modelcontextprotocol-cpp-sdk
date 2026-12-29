@@ -554,6 +554,85 @@ TEST(OAuthTest, RegisterSendsApplicationType) {
     server.Stop();
 }
 
+TEST(OAuthTest, RegisterWithPolicyOmitsDpopJktByDefault) {
+    auto port = PickFreePort(kTestBasePort + 901);
+    std::string seen_body;
+
+    mcp::HttpServer server(port);
+    server.SetHandler("POST", "/register",
+        [&seen_body](const mcp::HttpRequest& req, mcp::HttpResponse& resp) {
+            seen_body = req.body;
+            resp.body = R"({"client_id":"dyn-id"})";
+        });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    std::string endpoint = "http://127.0.0.1:" + std::to_string(port) + "/register";
+    auto info = ClientRegistrationInfo::RegisterWithPolicy(
+        endpoint, "http://localhost/callback", "test-client", "native", nullptr);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_EQ(seen_body.find("\"dpop_jkt\""), std::string::npos);
+
+    std::string thumbprint = mcp::ext::dpop::ComputeThumbprint("x-value", "y-value");
+    auto bound = ClientRegistrationInfo::RegisterWithPolicy(
+        endpoint, "http://localhost/callback", "test-client", "native", nullptr, false,
+        thumbprint);
+    ASSERT_TRUE(bound.has_value());
+    EXPECT_NE(seen_body.find("\"dpop_jkt\":\"" + thumbprint + "\""), std::string::npos);
+    server.Stop();
+}
+
+TEST(OAuthTest, ProviderRegistersDpopJktFromCachedKey) {
+    auto port = PickFreePort(kTestBasePort + 902);
+    std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::string seen_body;
+
+    mcp::HttpServer server(port);
+    server.SetHandler("GET", "/.well-known/oauth-protected-resource",
+        [&issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"resource\":\"" + issuer + "\","
+                        "\"authorization_servers\":[\"" + issuer + "\"]}";
+        });
+    server.SetHandler("GET", "/.well-known/oauth-authorization-server",
+        [&issuer](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+            resp.body = "{\"issuer\":\"" + issuer +
+                "\",\"authorization_endpoint\":\"" + issuer + "/authorize" +
+                "\",\"token_endpoint\":\"" + issuer + "/token" +
+                "\",\"registration_endpoint\":\"" + issuer + "/register" +
+                "\",\"response_types_supported\":[\"code\"]," +
+                "\"code_challenge_methods_supported\":[\"S256\"]}";
+        });
+    server.SetHandler("POST", "/register",
+        [&seen_body](const mcp::HttpRequest& req, mcp::HttpResponse& resp) {
+            seen_body = req.body;
+            resp.body = R"({"client_id":"dpop-bound-id"})";
+        });
+    server.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    ext::dpop::EcP256Jwk key{
+        "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY",
+        "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"};
+    ASSERT_TRUE(ext::dpop::ValidateKey(key));
+    cache->StoreDpopKey(key);
+    std::string thumbprint = ext::dpop::ComputeThumbprint(key.x, key.y);
+
+    OAuthClientOptions opts;
+    opts.server_url = issuer;
+    opts.redirect_uri = "http://localhost/callback";
+    opts.token_cache = cache;
+    opts.enable_dpop = true;
+    OAuthClientProvider provider(opts);
+    ASSERT_TRUE(provider.DPoPKeyThumbprint().has_value());
+    EXPECT_EQ(*provider.DPoPKeyThumbprint(), thumbprint);
+
+    (void)provider.Authenticate();
+    EXPECT_NE(seen_body.find("\"dpop_jkt\":\"" + thumbprint + "\""), std::string::npos);
+    server.Stop();
+}
+
 TEST(OAuthTest, AuthChallengeTriggersRetryWithAuthorization) {
     auto port = PickFreePort(kTestBasePort + 800);
     std::atomic<int> calls{0};

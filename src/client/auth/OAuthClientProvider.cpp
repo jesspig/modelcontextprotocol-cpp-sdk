@@ -1058,10 +1058,13 @@ bool OAuthClientProvider::RegisterClient() {
     std::string_view application_type = options_.application_type.empty()
         ? std::string_view{"native"}
         : std::string_view{options_.application_type};
+    std::optional<std::string> dpop_jkt;
+    if (options_.enable_dpop) dpop_jkt = EnsureDPoPKeyThumbprint();
     auto info = ClientRegistrationInfo::RegisterWithPolicy(
         *meta->registration_endpoint,
         options_.redirect_uri, "mcp-cpp-client", application_type, network_policy_,
-        options_.request_offline_access.value_or(false));
+        options_.request_offline_access.value_or(false),
+        dpop_jkt ? std::optional<std::string_view>(*dpop_jkt) : std::nullopt);
     if (!info) return false;
     if (info->client_secret) RememberClientSecret(*info->client_secret);
     std::lock_guard<std::recursive_mutex> lock(state_mutex_);
@@ -1308,14 +1311,7 @@ std::string OAuthClientProvider::BuildDPoPProof(
     std::optional<std::string_view> access_token) {
     if (!options_.enable_dpop) return {};
     std::lock_guard<std::mutex> lock(dpop_mutex_);
-    if (!dpop_key_) {
-        auto generated = ext::dpop::GenerateKey();
-        if (!ext::dpop::ValidateKey(generated)) {
-            throw McpError(McpErrorCode::InternalError, "DPoP generated key failed validation");
-        }
-        dpop_key_ = generated;
-        token_cache_->StoreDpopKey(generated);
-    }
+    EnsureDPoPKeyLocked();
     std::optional<std::string_view> nonce;
     std::string token_type;
     if (auto tokens = token_cache_->GetTokens();
@@ -1331,6 +1327,30 @@ std::string OAuthClientProvider::BuildDPoPProof(
         if (it != dpop_nonces_.end() && !it->second.empty()) nonce = it->second;
     }
     return ext::dpop::CreateProof(*dpop_key_, htm, htu, access_token, nonce);
+}
+
+void OAuthClientProvider::EnsureDPoPKeyLocked() {
+    if (dpop_key_) return;
+    auto generated = ext::dpop::GenerateKey();
+    if (!ext::dpop::ValidateKey(generated)) {
+        throw McpError(McpErrorCode::InternalError, "DPoP generated key failed validation");
+    }
+    dpop_key_ = generated;
+    token_cache_->StoreDpopKey(generated);
+}
+
+std::optional<std::string> OAuthClientProvider::EnsureDPoPKeyThumbprint() {
+    if (!options_.enable_dpop) return std::nullopt;
+    std::lock_guard<std::mutex> lock(dpop_mutex_);
+    EnsureDPoPKeyLocked();
+    return ext::dpop::ComputeThumbprint(dpop_key_->x, dpop_key_->y);
+}
+
+std::optional<std::string> OAuthClientProvider::DPoPKeyThumbprint() const {
+    if (!options_.enable_dpop) return std::nullopt;
+    std::lock_guard<std::mutex> lock(dpop_mutex_);
+    if (!dpop_key_) return std::nullopt;
+    return ext::dpop::ComputeThumbprint(dpop_key_->x, dpop_key_->y);
 }
 
 std::string OAuthClientProvider::DPoPNonceBucket(
@@ -1795,7 +1815,8 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
     std::string_view client_name,
     std::string_view application_type,
     std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy,
-    bool declare_refresh_token_grant)
+    bool declare_refresh_token_grant,
+    std::optional<std::string_view> dpop_jkt)
 {
     if (!IsSecureEndpointUrl(registration_endpoint)) {
         MCP_LOG(Error, "OAuth registration endpoint rejected: https is required "
@@ -1818,6 +1839,9 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
         grants.push_back(JsonValue(std::string("authorization_code")));
         grants.push_back(JsonValue(std::string("refresh_token")));
         obj["grant_types"] = JsonValue(std::move(grants));
+    }
+    if (dpop_jkt && !dpop_jkt->empty()) {
+        obj["dpop_jkt"] = JsonValue(std::string(*dpop_jkt));
     }
 
     auto body = JsonValue(std::move(obj)).Dump();
