@@ -690,6 +690,7 @@ JsonValue SerializeSamplingMessage(const SamplingMessage& v);
 SamplingMessage DeserializeSamplingMessage(const JsonValue& j);
 JsonValue SerializeCreateMessageRequestParams(const CreateMessageRequestParams& v);
 CreateMessageRequestParams DeserializeCreateMessageRequestParams(const JsonValue& j);
+void ValidateSamplingToolMessageBalance(const CreateMessageRequestParams& params);
 JsonValue SerializeCreateMessageResult(const CreateMessageResult& v);
 
 JsonValue SerializeRoot(const Root& v);

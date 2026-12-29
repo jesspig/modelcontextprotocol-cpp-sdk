@@ -202,7 +202,8 @@
 | `InputRequest` | `struct { std::string method; JsonValue params; }` | 必填 | 单条待补输入 |
 | `InputRequests` | `using InputRequests = std::map<std::string, InputRequest, std::less<>>` | — | 按 id 索引，透明查键 |
 | `InputRequiredResult` | `struct { InputRequests input_requests; std::optional<std::string> request_state; }` | `nullopt` | 结果侧的续跑载荷 |
-| `MakeInputRequestForElicitation` / `...ForSampling` / `...ForRoots` | `InputRequest Make...(const *RequestParams&)` | — | 三个构造器 |
+| `MakeInputRequestForElicitation` / `...ForSampling` / `...ForRoots` | `InputRequest Make...(const *RequestParams&)` | — | 三个构造器；`...ForSampling` 对含工具内容块的请求校验消息平衡 |
+| `ValidateSamplingToolMessageBalance` | `void (const CreateMessageRequestParams&)` | — | SEP-1577 工具调用/结果平衡校验，仅含工具内容块时生效，违规抛 `InvalidParams` |
 | `MakeInputResponseFromElicitResult` / `...FromCreateMessageResult` / `...FromListRootsResult` | `JsonValue Make...(const ...Result&)` | — | 把用户应答包成 `input_responses` 条目 |
 | `IsInputRequiredResult` / `ExtractInputRequests` | `bool (const JsonValue&)` / `std::optional<InputRequests> (const JsonValue&)` | — | 从原始结果 JSON 识别 input_required |
 | `ElicitRequestParams` | `struct { std::string message; optional<JsonValue> requested_schema; std::string mode{"form"}; optional<string> url; optional<string> elicitation_id; }` | `mode = "form"` | 服务端发起 elicitation 的入参 |

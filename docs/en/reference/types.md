@@ -202,7 +202,8 @@ All of the above is declared in `include/mcp/McpTypes.hpp`.
 | `InputRequest` | `struct { std::string method; JsonValue params; }` | both required | A single outstanding input request |
 | `InputRequests` | `using InputRequests = std::map<std::string, InputRequest, std::less<>>` | — | Indexed by id, transparent key lookup |
 | `InputRequiredResult` | `struct { InputRequests input_requests; std::optional<std::string> request_state; }` | `nullopt` | Continuation payload on the result side |
-| `MakeInputRequestForElicitation` / `...ForSampling` / `...ForRoots` | `InputRequest Make...(const *RequestParams&)` | — | Three constructors |
+| `MakeInputRequestForElicitation` / `...ForSampling` / `...ForRoots` | `InputRequest Make...(const *RequestParams&)` | — | Three constructors; `...ForSampling` validates message balance when tool content blocks are present |
+| `ValidateSamplingToolMessageBalance` | `void (const CreateMessageRequestParams&)` | — | SEP-1577 tool use/result balance check, active only for tool content blocks; throws `InvalidParams` on violation |
 | `MakeInputResponseFromElicitResult` / `...FromCreateMessageResult` / `...FromListRootsResult` | `JsonValue Make...(const ...Result&)` | — | Wrap the user's answer as an `input_responses` entry |
 | `IsInputRequiredResult` / `ExtractInputRequests` | `bool (const JsonValue&)` / `std::optional<InputRequests> (const JsonValue&)` | — | Detect input_required in a raw result |
 | `ElicitRequestParams` | `struct { std::string message; optional<JsonValue> requested_schema; std::string mode{"form"}; optional<string> url; optional<string> elicitation_id; }` | `mode = "form"` | Server-initiated elicitation input |
