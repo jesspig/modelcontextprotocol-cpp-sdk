@@ -232,6 +232,7 @@ struct SubscriptionsAcknowledgedNotificationParams {
 struct SamplingMessage {
     std::string role;
     ContentVariant content;
+    std::optional<std::vector<ContentVariant>> contents;
 };
 
 struct CreateMessageRequestParams {
@@ -382,6 +383,7 @@ std::optional<InputRequests> ExtractInputRequests(const JsonValue& result);
 struct CreateMessageResult : Result {
     std::string role;
     ContentVariant content;
+    std::optional<std::vector<ContentVariant>> contents;
     std::string model;
     std::optional<std::string> stop_reason;
 };

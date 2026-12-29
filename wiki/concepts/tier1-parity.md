@@ -65,7 +65,7 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 | 客户端控制面 | 对等 | 新增 `SendRequest`（缺省注入 client meta）、`SendNotification`、`CancelRequest`（`notifications/cancelled`）、`SetLoggingLevel`（仅 legacy，modern 抛 `ProtocolViolation`）（`1b582d9`） |
 | tools/list 顺序 | 对等 | 工具容器改为按名称有序的 `std::map`，普通列表与渐进分页输出一致顺序（`1c75c67`） |
 | private 缓存授权分区 | 对等 | private 键附授权上下文；`cache_auth_context` 变化与 `Close` 清空 private；public 跨上下文共享；`Invalidate` 跨上下文删同键（`16cfa93`） |
-| sampling | legacy partial | `SamplingHandler` 仍可用但已废弃（SEP-2577）；SEP-1577 已补 `tools`/`toolChoice`/`includeContext` 参数与 `sampling.tools` 能力门（A 类，缺省等价旧行为），MRTR 双路径对缺失能力返回 `-32021`；内容数组、`ToolUseContent`/`ToolResultContent` 与消息平衡校验未落地，modern 不视为完整能力，不列为本轮 Tier1 收口项 |
+| sampling | legacy partial | `SamplingHandler` 仍可用但已废弃（SEP-2577）；SEP-1577 已补 `tools`/`toolChoice`/`includeContext` 参数与 `sampling.tools` 能力门（A 类，缺省等价旧行为），MRTR 双路径对缺失能力返回 `-32021`；内容数组与 `ToolUseContent`/`ToolResultContent` 已补齐（A 类，单块线格式不变），消息平衡校验与服务端工具循环未落地，modern 不视为完整能力，不列为本轮 Tier1 收口项 |
 
 ## conformance 四 leg（2026-10-29 复跑实测）
 

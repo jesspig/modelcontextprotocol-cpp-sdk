@@ -93,6 +93,9 @@ inline constexpr char kDigest[] = "digest";
 inline constexpr char kSize[] = "size";
 inline constexpr char kCursor[] = "cursor";
 inline constexpr char kDynamic[] = "dynamic";
+inline constexpr char kInput[] = "input";
+inline constexpr char kToolUseId[] = "toolUseId";
+inline constexpr char kIsError[] = "isError";
 
 inline constexpr char kMetaProtocolVersionKey[] = "io.modelcontextprotocol/protocolVersion";
 inline constexpr char kMetaClientInfoKey[] = "io.modelcontextprotocol/clientInfo";
