@@ -4,6 +4,7 @@
 #include <mcp/client/McpClient.hpp>
 #include <mcp/client/SkillVerify.hpp>
 #include <mcp/client/auth/OAuthClientProvider.hpp>
+#include <mcp/client/auth/OAuthFlowOptions.hpp>
 #include <mcp/client/auth/TokenCache.hpp>
 #include <mcp/ext/DPoP.hpp>
 #include <mcp/ext/ServerCardClient.hpp>
@@ -51,6 +52,14 @@ OAuthClientOptions LegacyOAuthOptionsForMigration() {
 
     auto metadata = OAuthMetadata::Discover(options.server_url, true);
     (void)metadata;
+    return options;
+}
+
+OAuthFlowOptions LegacyFlowOptionsForMigration() {
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::BrowserInteractive;
+    options.server_url = "https://as.example.com/mcp";
+    options.allow_legacy_metadata_fallback = true;
     return options;
 }
 // endregion

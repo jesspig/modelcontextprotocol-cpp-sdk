@@ -22,13 +22,13 @@ resource: include/mcp/ext/EventsServer.hpp
 | `events/subscribe` | 注册/刷新 webhook 投递，需已认证 principal | `https://` URL、`whsec_` + 24–64 字节 Base64Url 密钥、`ttlMs`、SSRF/回调端点校验 |
 | `events/unsubscribe` | 按 principal + URL + 事件类型 + arguments 取消订阅 | 缺订阅返回 `-32023`（`kind: "subscription"`） |
 
-通知集合：`notifications/events/active`、`notifications/events/event`、`notifications/events/heartbeat`、`notifications/events/error`、`notifications/events/terminated`、`notifications/events/list_changed`；`_meta["io.modelcontextprotocol/subscriptionId"]` 携带订阅标识。
+通知集合：`notifications/events/active`、`notifications/events/event`、`notifications/events/heartbeat`、`notifications/events/error`、`notifications/events/terminated`、`notifications/events/list_changed`；`_meta["io.modelcontextprotocol/subscriptionId"]` 携带订阅标识。`EventsOptions::filter_arguments`（可选，默认 `nullopt` 等价旧全量匹配）启用后流推送与 `events/poll` 按订阅 arguments 子集匹配并在 `CapabilitySettings()` 声明 `argumentsFiltering`；`EventsOptions::webhook_policy` 默认为拒绝私网的地址策略，订阅注册与投递均复用 `ValidateCallbackUrl`/`ValidateResolvedAddress` 且禁用重定向。
 
 能力与错误码：`EventsServer::CapabilitySettings()` 返回 `{"listChanged": bool}`（未启用时 `std::nullopt`）；扩展错误码 `-32023..-32027` 经 `static_cast<McpErrorCode>` 传递，不修改核心 `ErrorCodes.hpp`。
 
 ## 游标与背压
 
-`EventCursor` 为不透明字符串（`ev_` / `pg_` 前缀 + 每实例随机 8 字节 nonce + 单调递增 64 位序列号的 Base64Url 编码），跨实例伪造与篡改均被拒绝；`IEventStore` / `InMemoryEventStore` 提供有界事件缓存与 `EventsAfter` 回放。慢消费者场景以 `EventsOptions::max_stream_queue` 限制每流 pending 队列，超限主动终止流并释放 `CancelToken` 资源（对应风险 R-02 的回滚动作）。
+`EventCursor` 为不透明字符串（`ev_` / `pg_` 前缀 + 每实例随机 8 字节 nonce + 单调递增 64 位序列号的 Base64Url 编码），跨实例伪造与篡改均被拒绝；`IEventStore` / `InMemoryEventStore` 提供有界事件缓存与 `EventsAfter` 回放。慢消费者场景以 `EventsOptions::max_stream_queue` 限制每流 pending 队列，超限主动终止流并释放 `CancelToken` 资源（对应风险 R-02 的回滚动作）。`events/subscribe` 以请求 cursor 为回放起点并按 `OldestSequence()` 据实回报 `truncated`；`StartStream` 对已取消 token 提前返回并在锁外注册取消回调，避免同步重入同一互斥量。
 
 ## 当前接线状态
 

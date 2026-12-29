@@ -23,7 +23,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 ## Batteries-included 客户端入口（T-20）
 
-`OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、access/refresh token 与 client_secret，日志不泄漏明文凭据。
+`OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、缓存 access/refresh token、显式与动态注册 client_secret 及缓存 DPoP 私钥标量 `d`，日志不泄漏明文凭据；`OAuthFlowOptions::allow_legacy_metadata_fallback`（`std::optional<bool>`，默认 `nullopt` 等价 `false`）与 `OAuthClientProvider` 失败关闭默认一致，需旧回退时显式开启；`MakeAuthChallengeHandler` 返回含方案的完整头值并保持 403 `insufficient_scope`。
 
 ## 流程（`Authenticate()`）
 

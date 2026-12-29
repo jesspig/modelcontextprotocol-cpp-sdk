@@ -44,7 +44,7 @@ DPoP（RFC 9449）用持有者私钥签发的 JWS 证明把 access token 绑定�
 - 头：`alg` 必须 `ES256`；`typ` 必须 `dpop+jwt`（大小写不敏感）；`jwk` 须 `kty=EC`、`crv=P-256`，`x`/`y` 非空且各解出 32 字节；**`jwk.d` 存在即拒**（证明中夹带私钥材料不接受）
 - 载荷：`htm` 精确相等；`htu` 与期望值（或 `alternate_htu`）比较前各自剥掉 `?`/`#` 之后的部分（`StripHtuSuffix`），故 query 差异不致命；`iat` 必须存在且经 `IsNonceFresh` 判新鲜（窗口默认 300s，未来时间戳拒）；`jti` 非空；`ath` 必须等于 `base64url(SHA-256(access_token))`；`nonce` 若出现必须与期望一致，但**不强制出现**——服务端首个不带 nonce 的证明可通过，之后带错 nonce 即拒
 - 签名：对 `header.payload` 的 SHA-256 摘要做 `ECDSA_do_verify`
-- 重放：验签通过后才进 `replay.CheckAndStore(jti, iat, now)`——先在互斥量内按 `now - seen > window` 淘汰过期项，再查重，重复 jti 直接 false。服务端用的是**进程级单例** `DPoPReplayCache()`（`static`，窗口 300s，`:222`），跨全部会话共享
+- 重放：验签通过后才进 `replay.CheckAndStore(jti, iat, now)`——先在互斥量内按接收时间 `now - seen > window` 淘汰过期项，再查重，满容量时按接收时间 `now_seconds` 淘汰最旧条目（不采信客户端可控 `iat`），时间窗内已见 jti 直接 false，默认容量 10000。服务端用的是**进程级单例** `DPoPReplayCache()`（`static`，窗口 300s，`:222`），跨全部会话共享
 
 守护测试：`DPoPBoundTokenRequiresMatchingProof`、`DPoPProofReplayRejected`、`DPoPDisabledSkipsProofChecks`（[StreamableHttpTransportTests.cpp](../../tests/unit/StreamableHttpTransportTests.cpp)）；`DPoPDisabledByDefaultSkipsProof`、`DPoPEnabledBindsSchemeAndProof`、`DPoPStaleProofRejectedByWindow`（[OAuthTests.cpp](../../tests/unit/OAuthTests.cpp)）。
 

@@ -4,7 +4,7 @@
 
 ## OAuth 四类入口（T-20，A 类新增）
 
-`include/mcp/client/auth/OAuthFlowOptions.hpp` 与 `OAuthFlowClient.hpp` 定义 `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` 及 `OAuthFlowClient` 门面；`FileOAuthStore`（`include/mcp/client/auth/FileOAuthStore.hpp`）按用户键隔离令牌文件并沿用 `FileTokenCache` 的原子写与权限收紧。`Authenticate()` 按入口分派，`GetAccessToken()` 在临期时复用 `OAuthClientProvider` single-flight 刷新，`StepUp()` 只请求缺失 scope，`RedactSecrets()` 对 Bearer/令牌/密钥脱敏；不设置新默认值、不改变 `McpClient` 与既有 `OAuthClientProvider` 行为。
+`include/mcp/client/auth/OAuthFlowOptions.hpp` 与 `OAuthFlowClient.hpp` 定义 `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` 及 `OAuthFlowClient` 门面；`FileOAuthStore`（`include/mcp/client/auth/FileOAuthStore.hpp`）按用户键隔离令牌文件并沿用 `FileTokenCache` 的原子写与权限收紧。`Authenticate()` 按入口分派，`GetAccessToken()` 在临期时复用 `OAuthClientProvider` single-flight 刷新，`StepUp()` 只请求缺失 scope，`RedactSecrets()` 对 Bearer、缓存 access/refresh token、显式与动态注册 `client_secret` 及缓存 DPoP 私钥标量 `d` 脱敏；`OAuthFlowOptions::allow_legacy_metadata_fallback`（`std::optional<bool>`，默认 `nullopt` 等价 `false`）与 `OAuthClientProvider` 失败关闭默认一致，旧端点回退需显式开启；`MakeAuthChallengeHandler()` 返回含方案的完整头值并保持 403 `insufficient_scope`。
 
 ### 统一接线（T-24，A 类 additive，默认空操作）
 

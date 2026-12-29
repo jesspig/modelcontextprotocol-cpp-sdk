@@ -140,8 +140,8 @@ All three fields are declared in `include/mcp/transport/StreamableHttpClientTran
 | `expected_nonce` | `std::optional<std::string>` | `nullopt` | When non-empty the proof must carry the same nonce |
 | `window_seconds` | `int64_t` | `300` | `iat` freshness window |
 | `now_seconds` | `int64_t` | `0` | `0` means call `NowSeconds()` |
-| Constructor | `explicit JtiReplayCache(int64_t window_seconds = 300)` | `300` (negative clamps to 0) | Each lookup also prunes entries beyond the window |
-| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | Empty or already-seen `jti` returns `false`, otherwise the entry is recorded and `true` is returned; `Clear` empties the table; both are locked |
+| Constructor | `explicit JtiReplayCache(int64_t window_seconds = 300, std::size_t max_entries = 10000)` | `300` (negative clamps to 0), `10000` (0 becomes 1) | Each lookup prunes entries beyond the window by receipt time and evicts the oldest by receipt time at capacity |
+| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | Prunes expired entries by receipt time `now_seconds` and checks duplicates before capacity eviction; empty or in-window seen `jti` returns `false`, and `iat_seconds` does not order eviction; `Clear` empties the table; both are locked |
 
 ### Behaviour without OpenSSL
 

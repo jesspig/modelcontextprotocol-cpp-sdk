@@ -19,7 +19,7 @@ Server Card 是连接前带外发现文档，不声明运行时能力（`Capabil
 
 ## Triggers 与统一头校验
 
-`TriggersExtension` 提供 2026 时代 `triggers/register|unregister|list`（`-32021` 能力门控、仅 https webhook），`TriggerRegistry::Snapshot()` 为只读快照。三者共用 `ValidateExtensionHeaders`：当 `_meta`（或顶层）携带 `Mcp-Method`/`Mcp-Name` 时与当前方法与目标名逐字比对，与 Events 头规则保持一致而未收紧旧行为。
+`TriggersExtension` 提供 2026 时代 `triggers/register|unregister|list`（`-32021` 能力门控、仅 https webhook），`TriggerRegistry::Snapshot()` 为只读快照；`TriggersExtensionOptions::webhook_policy` 默认拒绝私网，注册经 `ValidateCallbackUrl`、投递时解析 IP 经 `ValidateResolvedAddress` 并禁用重定向与跨源跳转。三者共用 `ValidateExtensionHeaders`：当 `_meta`（或顶层）携带 `Mcp-Method`/`Mcp-Name` 时与当前方法与目标名逐字比对，与 Events 头规则保持一致而未收紧旧行为。
 
 ## 当前接线状态
 
