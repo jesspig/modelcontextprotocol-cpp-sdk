@@ -50,9 +50,9 @@ wire 层三方法同时属于 2025 与 2026 方法集合（[WireCodec.cpp](../..
 
 `TaskState` 含 `status_message`、`last_updated_at`（Create/Update/Cancel/SetStatus/Advance 全路径刷新）、`ttl_ms`、`poll_interval_ms`、`input_requests`、`input_responses`、`owner`，`FileTaskStore` 与 `InMemoryTaskStore` 均持久化/保留该字段（旧记录 `owner` 为空且不删除、不重写），新增任务经 `CreateTask(id, owner, ttl)` 写入 principal。modern 通知另经 `SerializeDetailedTask`/`IsValidDetailedTask` 生成与校验，经 `MakeGetTaskResultJson` 透传到 `GetTaskResult`。持久化格式为 JSONL 追加 + 阈值压缩，详见 [/classes/file-task-store.md](../classes/file-task-store.md)。
 
-## 官方 conformance 扩展验证（T-21，2026-11-25）
+## 官方 conformance 扩展验证（T-21，2026-11-25 历史实测）
 
-referee `@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `list --requirements 2026-07-28` 定义 10 个 server 侧 tasks 场景：`tasks-lifecycle`、`tasks-capability-negotiation`、`tasks-wire-fields`、`tasks-request-state-removal`、`tasks-mrtr-input`、`tasks-request-headers`、`tasks-dispatch-and-envelope`、`tasks-status-notifications`、`tasks-required-task-error`、`tasks-mrtr-composition`。WT-RELEASE / `6c947db` 在 Node 22.23.3 下显式执行：
+该轮 referee 为 `@modelcontextprotocol/conformance@0.2.0-alpha.12`（当前已升级为 `0.2.0` 稳定版，见 [/tests.md](/tests.md)）；其 `list --requirements 2026-07-28` 定义 10 个 server 侧 tasks 场景：`tasks-lifecycle`、`tasks-capability-negotiation`、`tasks-wire-fields`、`tasks-request-state-removal`、`tasks-mrtr-input`、`tasks-request-headers`、`tasks-dispatch-and-envelope`、`tasks-status-notifications`、`tasks-required-task-error`、`tasks-mrtr-composition`。WT-RELEASE / `6c947db` 在 Node 22.23.3 下显式执行：
 
 - server modern `--requirements 2026-07-28 --force`：**169 passed / 26 failed / 0 warnings**，退出码 0；26 项失败全部来自上述 10 个场景（`tasks-lifecycle` 2/7、`tasks-capability-negotiation` 2/3、`tasks-wire-fields` 1/3、`tasks-request-state-removal` 1/1、`tasks-mrtr-input` 1/3、`tasks-request-headers` 3/2、`tasks-dispatch-and-envelope` 4/5、`tasks-status-notifications` 0/0、`tasks-required-task-error` 1/1、`tasks-mrtr-composition` 1/1）。referee 在 requirements 模式下把这些 extension 场景判为 expected（for visibility），不计入 core MUST，基线检查通过。
 - server legacy `--suite all --force`：81 passed / 0 failed，退出码 1；唯一 unexpected 为 pending `server-sse-polling` 0/0（fixture 未覆盖该 SSE 轮询语义，不写基线、不以 skip 冒充通过）。

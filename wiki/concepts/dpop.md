@@ -76,7 +76,7 @@ OpenSSL 缺失时 `GenerateKey`/`CreateProof` 抛错的既有失败语义保持�
 
 ## 遗留
 
-- `RegisterClient` 注册体仍未发送 `dpop_jkt`（见上节），DPoP 绑定的动态注册未覆盖。已核实官方 referee（`@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `dist/index.js`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景不检查该字段；**且当前无法发送**——provider 的 `dpop_key_` 为私有成员且无公开 accessor，取不到 JKT 所需的 x/y，需先给 `OAuthClientProvider` 加公开的 `DPoPKeyThumbprint()` 之类接口。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
+- `RegisterClient` 注册体仍未发送 `dpop_jkt`（见上节），DPoP 绑定的动态注册未覆盖。已核实当时 referee（`@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `dist/index.js`，当前驱动包为 `0.2.0`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景不检查该字段；**且当前无法发送**——provider 的 `dpop_key_` 为私有成员且无公开 accessor，取不到 JKT 所需的 x/y，需先给 `OAuthClientProvider` 加公开的 `DPoPKeyThumbprint()` 之类接口。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
 
 ## 相关页面
 
