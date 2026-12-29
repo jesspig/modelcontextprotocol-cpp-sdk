@@ -1786,3 +1786,92 @@ TEST(McpTypesTest, SamplingContentArrayRoundTrip) {
     EXPECT_TRUE(SerializeCreateMessageResult(single_result)["content"].IsObject());
     EXPECT_TRUE(MakeInputResponseFromCreateMessageResult(single_result)["content"].IsObject());
 }
+
+TEST(McpTypesTest, SamplingToolMessageBalance) {
+    auto make_use = [](const std::string& id) {
+        ToolUseContent use;
+        use.id = id;
+        use.name = "lookup";
+        use.input = JsonValue(JsonValue::object_tag);
+        return use;
+    };
+    auto make_result = [](const std::string& id) {
+        ToolResultContent r;
+        r.tool_use_id = id;
+        TextContent t;
+        t.text = "ok";
+        r.content.push_back(std::move(t));
+        return r;
+    };
+    auto make_msg = [](const std::string& role, ContentVariant c) {
+        SamplingMessage m;
+        m.role = role;
+        m.content = std::move(c);
+        return m;
+    };
+    auto expect_invalid = [](const CreateMessageRequestParams& params) {
+        bool rejected = false;
+        try {
+            ValidateSamplingToolMessageBalance(params);
+        } catch (const McpError& e) {
+            rejected = true;
+            EXPECT_EQ(e.Code(), McpErrorCode::InvalidParams);
+        }
+        EXPECT_TRUE(rejected);
+    };
+
+    TextContent text;
+    text.text = "hello";
+    CreateMessageRequestParams legacy;
+    legacy.max_tokens = 16;
+    legacy.messages.push_back(make_msg("user", text));
+    legacy.messages.push_back(make_msg("assistant", text));
+    ValidateSamplingToolMessageBalance(legacy);
+
+    CreateMessageRequestParams balanced;
+    balanced.max_tokens = 16;
+    balanced.messages.push_back(make_msg("user", text));
+    balanced.messages.push_back(make_msg("assistant", make_use("c1")));
+    balanced.messages.push_back(make_msg("user", make_result("c1")));
+    ValidateSamplingToolMessageBalance(balanced);
+
+    CreateMessageRequestParams parallel;
+    parallel.max_tokens = 16;
+    SamplingMessage assistant;
+    assistant.role = "assistant";
+    assistant.contents = std::vector<ContentVariant>{make_use("c1"), make_use("c2")};
+    parallel.messages.push_back(std::move(assistant));
+    SamplingMessage user;
+    user.role = "user";
+    user.contents = std::vector<ContentVariant>{make_result("c1"), make_result("c2")};
+    parallel.messages.push_back(std::move(user));
+    ValidateSamplingToolMessageBalance(parallel);
+
+    CreateMessageRequestParams missing_result = balanced;
+    missing_result.messages.pop_back();
+    expect_invalid(missing_result);
+
+    CreateMessageRequestParams orphan_result;
+    orphan_result.max_tokens = 16;
+    orphan_result.messages.push_back(make_msg("user", make_result("c1")));
+    expect_invalid(orphan_result);
+
+    CreateMessageRequestParams mixed_result = balanced;
+    mixed_result.messages.back().contents =
+        std::vector<ContentVariant>{make_result("c1"), text};
+    expect_invalid(mixed_result);
+
+    CreateMessageRequestParams partial_parallel = parallel;
+    partial_parallel.messages.back().contents =
+        std::vector<ContentVariant>{make_result("c1")};
+    expect_invalid(partial_parallel);
+
+    CreateMessageRequestParams duplicate_use;
+    duplicate_use.max_tokens = 16;
+    SamplingMessage dup_assistant;
+    dup_assistant.role = "assistant";
+    dup_assistant.contents = std::vector<ContentVariant>{make_use("c1"), make_use("c1")};
+    duplicate_use.messages.push_back(std::move(dup_assistant));
+    duplicate_use.messages.push_back(make_msg("user", make_result("c1")));
+    expect_invalid(duplicate_use);
+}

@@ -4,6 +4,7 @@
 #include <detail/JsonFields.hpp>
 #include <detail/JsonSerializer.hpp>
 
+#include <algorithm>
 #include <string_view>
 
 namespace mcp {
@@ -281,7 +282,54 @@ InputRequest MakeInputRequestForElicitation(const ElicitRequestParams& params) {
     return request;
 }
 
+void ValidateSamplingToolMessageBalance(const CreateMessageRequestParams& params) {
+    std::vector<std::string> pending;
+    bool saw_tool_content = false;
+    for (const auto& msg : params.messages) {
+        std::vector<ContentVariant> blocks = msg.contents
+            ? *msg.contents : std::vector<ContentVariant>{msg.content};
+        bool has_result = false;
+        for (const auto& c : blocks) {
+            if (std::holds_alternative<ToolUseContent>(c) ||
+                std::holds_alternative<ToolResultContent>(c)) saw_tool_content = true;
+            if (std::holds_alternative<ToolResultContent>(c)) has_result = true;
+        }
+        if (has_result) {
+            for (const auto& c : blocks) {
+                if (!std::holds_alternative<ToolResultContent>(c))
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "SamplingMessage with ToolResultContent must not contain other content types");
+            }
+            if (blocks.size() != pending.size())
+                throw McpError(McpErrorCode::InvalidParams,
+                    "parallel ToolUseContent must be balanced in one user message");
+            for (const auto& c : blocks) {
+                const auto& id = std::get<ToolResultContent>(c).tool_use_id;
+                auto found = std::find(pending.begin(), pending.end(), id);
+                if (found == pending.end())
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "ToolResultContent has no matching ToolUseContent: " + id);
+                pending.erase(found);
+            }
+            continue;
+        }
+        if (msg.role != "assistant") continue;
+        for (const auto& c : blocks) {
+            auto* use = std::get_if<ToolUseContent>(&c);
+            if (!use) continue;
+            if (std::find(pending.begin(), pending.end(), use->id) != pending.end())
+                throw McpError(McpErrorCode::InvalidParams,
+                    "duplicate ToolUseContent id: " + use->id);
+            pending.push_back(use->id);
+        }
+    }
+    if (!saw_tool_content || pending.empty()) return;
+    throw McpError(McpErrorCode::InvalidParams,
+        "ToolUseContent has no matching ToolResultContent");
+}
+
 InputRequest MakeInputRequestForSampling(const CreateMessageRequestParams& params) {
+    ValidateSamplingToolMessageBalance(params);
     InputRequest request;
     request.method = std::string(methods::kCreateMessage);
     request.params = SerializeCreateMessageRequestParams(params);

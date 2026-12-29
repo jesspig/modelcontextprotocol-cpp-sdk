@@ -954,6 +954,7 @@ void McpClient::InstallSamplingHandler() {
                 }
             }
             try {
+                ValidateSamplingToolMessageBalance(params);
                 auto result = (*sampling_handler_)(params);
                 p.set_value(SerializeCreateMessageResult(result));
             } catch (...) {
