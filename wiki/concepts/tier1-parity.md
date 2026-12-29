@@ -1,32 +1,35 @@
 ---
 type: Concept
 title: Tier1 技术对标声明（2026-07-28）
-description: 与 Tier1 六实现（TS v2.4.0 / Python v2.3.0 / C# v2.4.0 含 v2.3.1 安全修复 / Go v1.8.0 稳定与 v1.9.0-pre.1 预发布 / Rust rmcp-v3.11.0 / Ruby，spec 2026-07-28；基线数据截止 2026-11-18）的逐项技术对等状态；含 2026 协议修复批次（T-01..T-13）落点与 sampling legacy partial 判定；仅技术对标，无官方 Tier 申报意向；自研 WebSocket client 为非标超集。
-tags: [tier1, parity, 2026-07-28, conformance, 对标, ruby, baseline-2026-11-18]
-timestamp: 2026-12-28T20:17:33+08:00
+description: 与 Tier 1 七实现（TS v2.6.0/v1.32.3、Python v2.4.1、C# v2.5.0、Go v1.9.1、Rust rmcp-v3.17.0、Ruby v1.15.0、Swift v1.0.0；spec 2026-07-28；基线数据截止 2026-12-28）的逐项技术对等状态；含 2026 协议修复批次与 sampling legacy partial 判定；仅技术对标，无官方 Tier 申报意向；自研 WebSocket client 为非标超集。
+tags: [tier1, parity, 2026-07-28, conformance, 对标, swift, baseline-2026-12-28]
+timestamp: 2026-12-29T15:16:00+08:00
 resource: tests/conformance/baseline-2026-07-28.yaml
 ---
 
 # Tier1 技术对标声明（2026-07-28）
 
-本页记录分支 `feature/tier1-parity-2026-07-28`（含 `fb559d5/ba1f8c2/53fbce0/40134f4/e3fa585/8ad053e/2f2fc8d/a581292/b7a613e/8d589ae` 与 `baseline-2026-07-28.yaml` 的 http-custom-headers 删除）相对 Tier1 六实现的**技术对等状态**。比较基准（官方事实基线，数据截止 2026-11-18）：TypeScript v2.4.0、Python v2.3.0、C# v2.4.0（另有 v2.3.1 安全修复）、Go v1.8.0 稳定与 v1.9.0-pre.1 预发布、Rust rmcp-v3.11.0、Ruby（2026-10-30 加入 Tier 1），均以 spec `2026-07-28` 为准；下一版 spec `2027-03-30`（SEP-3398，每年两次发布，2026-11-11 公告）尚未发布，不在本页对标口径内。
+本页记录以 `2026-12-28` 官方一手基线为准的**技术对等状态**（承接 `feature/tier1-parity-2026-07-28` 的 `fb559d5/ba1f8c2/53fbce0/40134f4/e3fa585/8ad053e/2f2fc8d/a581292/b7a613e/8d589ae` 与后续 `feature/official-baseline-alignment` 的 T-01..T-30）。比较基准（官方事实基线，数据截止 2026-12-28）：TypeScript v2.6.0（`v1` 维护线 1.32.3）、Python v2.4.1、C# v2.5.0、Go v1.9.1、Rust rmcp-v3.17.0、Ruby v1.15.0、Swift v1.0.0（2026-12-16 晋升 Tier 1），Tier 1 共七席，均以 spec `2026-07-28` 为准；下一版 spec `2027-03-30`（SEP-3398，每年两次发布，2026-11-11 公告）尚未发布，不在本页对标口径内。2026-11-18 阶段的六席历史基线快照见 [/changelog/2026-11-19-log.md](../changelog/2026-11-19-log.md)。
 
 **仅技术对标、无官方 Tier 申报意向**：本页不构成向 MCP 官方申请 Tier 分级的申报材料，不承诺与任一 Tier1 实现逐行行为一致；差异处以本 SDK 源码与知识库为准。
 
-## SDK 版本基线（数据截止 2026-11-18）
+## SDK 版本基线（2026-12-28 一手核实）
 
 | 项目 | 版本 | 基线日期 | 来源 |
 |------|------|----------|------|
-| 当前 spec | `2026-07-28` | 2026-11-18 核实 | [官方 spec](https://modelcontextprotocol.io/specification/2026-07-28) |
-| 下一版 spec | `2027-03-30`（SEP-3398，每年两次发布） | 2026-11-11 公告 | SEP-3398 官方公告；尚未发布 |
-| Tier 1 SDK 名单 | TypeScript、Python、C#、Go、Rust、Ruby | 2026-10-30（Ruby 加入） | [Ruby 进入 Tier 1 官方博客](https://blog.modelcontextprotocol.io/posts/ruby-sdk-tier-1/) |
-| TypeScript SDK | `v2.4.0` | 2026-10-23 | [GitHub release](https://github.com/modelcontextprotocol/typescript-sdk/releases/tag/v2.4.0) |
-| Python SDK | `v2.3.0` | 2026-10-02 | [GitHub release](https://github.com/modelcontextprotocol/python-sdk/releases/tag/v2.3.0) |
-| C# SDK | `v2.4.0`，另有 `v2.3.1` 安全修复 | 2026-11-07 / 2026-11-03 | [v2.4.0 release](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.4.0)、[v2.3.1 release](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.3.1) |
-| Go SDK | `v1.8.0` 稳定；`v1.9.0-pre.1` 预发布 | 2026-09-14 / 2026-11-17 | [v1.8.0 release](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.8.0)、[v1.9.0-pre.1 release](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.9.0-pre.1) |
-| Rust SDK | `rmcp-v3.11.0` | 2026-11-17 | [GitHub release](https://github.com/modelcontextprotocol/rust-sdk/releases/tag/rmcp-v3.11.0) |
+| 当前 spec | `2026-07-28`（Stable，45 项 Final SEP） | 2026-12-28 核实 | [官方 spec](https://modelcontextprotocol.io/specification/2026-07-28) |
+| 下一版 spec | `2027-03-30`（SEP-3398，半年节奏；软冻结 2027-01-15） | 2026-11-11 公告 | SEP-3398 官方公告；尚未发布 |
+| Conformance 驱动包 | `@modelcontextprotocol/conformance@0.2.0` | 2026-12-17 / 2026-12-28 升级 | [npm registry](https://registry.npmjs.org/@modelcontextprotocol/conformance/latest) |
+| Tier 1 SDK 名单 | TypeScript、Python、C#、Go、Rust、Ruby、Swift | 2026-12-16（Swift 晋升） | [Swift 进入 Tier 1 官方博客](https://blog.modelcontextprotocol.io/posts/swift-sdk-tier-1/) |
+| TypeScript SDK | `v2.6.0`（`@modelcontextprotocol/core\|server\|client`）；`v1` 维护线 `1.32.3` | 2026-12-17 | [GitHub releases](https://github.com/modelcontextprotocol/typescript-sdk/releases) |
+| Python SDK | `v2.4.1` | 2026-12-21 | [GitHub releases](https://github.com/modelcontextprotocol/python-sdk/releases) |
+| C# SDK | `v2.5.0`（主目标 net11.0） | 2026-12-18 | [v2.5.0 release](https://github.com/modelcontextprotocol/csharp-sdk/releases/tag/v2.5.0) |
+| Go SDK | `v1.9.1` | 2026-12-07 | [GitHub releases](https://github.com/modelcontextprotocol/go-sdk/releases) |
+| Rust SDK | `rmcp-v3.17.0` | 2026-12-22 | [crates.io rmcp](https://crates.io/crates/rmcp/3.17.0) |
+| Ruby SDK | `v1.15.0` | 2026-12-25 | [GitHub releases](https://github.com/modelcontextprotocol/ruby-sdk/releases) |
+| Swift SDK | `1.0.0` | 2026-12-16 | [1.0.0 release](https://github.com/modelcontextprotocol/swift-sdk/releases/tag/1.0.0) |
 
-上表仅更新官方发布版本与日期事实，不改变下文技术对等结论、conformance 实测结果或测试基线数字。
+上表为当前对标基线，七席精确版本锁与双向互操作结果见 [/concepts/cross-sdk-interop.md](cross-sdk-interop.md)；2026-11-18 阶段历史快照保留在 [/changelog/2026-11-19-log.md](../changelog/2026-11-19-log.md)。
 
 ## 对标总览
 
@@ -74,7 +77,7 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 
 ## T-21 复跑（2026-11-25，WT-RELEASE / `6c947db`，含续轮 client 修复）
 
-referee 固定 `@modelcontextprotocol/conformance@0.2.0-alpha.12`、Node 22.23.3；本机为 WSL2，curl/环境变量/WSL 路径/CRLF 适配仅在 gitignore 的 `.tmp` 临时包装器中完成，仓库脚本/工作流与三份基线文件未改（新增条目 0）：
+该轮（T-21，2026-11-25）referee 固定 `@modelcontextprotocol/conformance@0.2.0-alpha.12`、Node 22.23.3（当前已升级为 `0.2.0` 稳定版）；本机为 WSL2，curl/环境变量/WSL 路径/CRLF 适配仅在 gitignore 的 `.tmp` 临时包装器中完成，仓库脚本/工作流与三份基线文件未改（新增条目 0）：
 
 | 腿 | passed / failed（最终） | 退出码 | 判定 |
 |----|-------------------------|--------|------|
@@ -87,7 +90,7 @@ referee 固定 `@modelcontextprotocol/conformance@0.2.0-alpha.12`、Node 22.23.3
 
 本轮 `tasks-*` 10 个扩展场景仍有 26 项失败（referee 判 expected，不计 core MUST）；`--suite all --force` 额外披露 pending `server-sse-polling` 0/0（fixture 未覆盖，不写基线）。schema 侧：ext-tasks v2 固定快照 22/22 正反例通过；官方 JSON Schema Test Suite `e2a68a15...` 405 组 / 1300 例 / 142 跳过 / 2 失败（设计性 fail-closed，与上节 T-09 终态一致）。结论：**核心官方 MUST 场景四腿均无失败（除 9 项 OpenSSL 环境限制），ST-05 发布门达成**；未把失败重新标为不支持、未扩大基线。
 
-当前测试基线为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021，差 11 为条件编译用例），逐目标分布见 [/tests.md](/tests.md)。计数口径为 `ctest -N` 注册与静态统计，本页不声明全量 `ctest` 运行结果。conformance 结果为本轮四 leg 实测；基线条目以 per-leg 文件为准（未知版本回退 `baseline.yaml` 1 条、legacy `baseline-2025-11-25.yaml` 2 条、modern `baseline-2026-07-28.yaml` 0 条）。
+该轮（T-21）测试计数为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021），仅作历史对照；当前测试基线为静态 **1367** 用例 / **6731** 断言、**31** 个 gtest 目标（Windows `ctest -N` 注册 **1345**，差 22 为条件编译与环境门用例），逐目标分布见 [/tests.md](/tests.md)。conformance 结果为 T-21 四 leg 实测；当前三份 per-leg 基线（`baseline.yaml` / `baseline-2025-11-25.yaml` / `baseline-2026-07-28.yaml`）均为 0 条目，详见 [/tests.md](/tests.md)。
 
 ## A-T2 auth 进展（fixture 真实流联调）
 
@@ -143,7 +146,7 @@ CI 另改 per-leg 基线映射：`.github/workflows/conformance.yml` 的 server/
 
 
 
-C++ 0.3.13 现状以本轮 `cmake --preset debug`、`cmake --build --preset debug`（386/386）与 `ctest --test-dir build/debug -N`（Total Tests: 1251）实测为唯一基准，替代上文 2026-11-18 历史版本快照；45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照，不据此宣称已达 2026-12-28 全量对齐。
+C++ 0.3.13 现状以 2026-12-28 对齐后的 `cmake --preset debug`、`cmake --build --preset debug`（386/386）与 `ctest --test-dir build/debug -N`（Total Tests: **1345**，静态 1367 / 6731 断言）实测为当前基准，替代上文 2026-11-18 历史版本快照；对齐前 45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照；剩余缺口（sampling legacy partial、未落地的 `tasks/create` 线协议方法、本机无 OpenSSL 导致的 9 项 ES256/DPoP 限制、TS v2 拆包与其余五席互操作 BLOCKED）见 [/tests.md](/tests.md) 与 [cross-sdk-interop.md](cross-sdk-interop.md)，不据此宣称零缺口全量对齐。
 
 
 ## T-23 七席版本刷新与互操作矩阵（2026-12-28）

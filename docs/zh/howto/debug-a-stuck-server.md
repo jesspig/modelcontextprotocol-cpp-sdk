@@ -77,7 +77,7 @@ cmake --build build/debug --target conformance-server
 CONFORMANCE_SPEC_VERSION=2026-07-28 ./scripts/run-conformance.sh server
 ```
 
-脚本要点（`scripts/run-conformance.sh`）：`MODE` 取 `server` 或 `client`；`PORT` 默认 3010，**端口已被占用会直接退出**（先杀残留进程或换端口）；`CONFORMANCE_SPEC_VERSION` 决定用哪份基线（`tests/conformance/baseline-2026-07-28.yaml` / `baseline-2025-11-25.yaml` / 默认 `baseline.yaml`）；`2026-07-28` 这一路会以 `--stateless` 启动服务端；裁判本身经 `npx -y @modelcontextprotocol/conformance@0.2.0-alpha.12` 拉取，需要网络。基线里的条目是「已知不达标」清单，**新增 unexpected failures 才是回归信号**。
+脚本要点（`scripts/run-conformance.sh`）：`MODE` 取 `server` 或 `client`；`PORT` 默认 3010，**端口已被占用会直接退出**（先杀残留进程或换端口）；`CONFORMANCE_SPEC_VERSION` 决定用哪份基线（`tests/conformance/baseline-2026-07-28.yaml` / `baseline-2025-11-25.yaml` / 默认 `baseline.yaml`）；`2026-07-28` 这一路会以 `--stateless` 启动服务端；裁判本身经 `npx -y @modelcontextprotocol/conformance@0.2.0` 拉取，需要网络。基线里的条目是「已知不达标」清单，**新增 unexpected failures 才是回归信号**。
 
 ## 完整代码
 

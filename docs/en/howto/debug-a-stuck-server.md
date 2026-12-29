@@ -77,7 +77,7 @@ cmake --build build/debug --target conformance-server
 CONFORMANCE_SPEC_VERSION=2026-07-28 ./scripts/run-conformance.sh server
 ```
 
-Notes on `scripts/run-conformance.sh`: `MODE` is `server` or `client`; `PORT` defaults to 3010 and the script **exits immediately if the port is taken** (kill the leftover or pick another port); `CONFORMANCE_SPEC_VERSION` selects the baseline (`tests/conformance/baseline-2026-07-28.yaml` / `baseline-2025-11-25.yaml` / the default `baseline.yaml`); the `2026-07-28` run starts the server with `--stateless`; the referee itself is fetched via `npx -y @modelcontextprotocol/conformance@0.2.0-alpha.12`, which needs network access. Entries inside a baseline are "known not to pass yet" — **newly appearing unexpected failures are the regression signal**.
+Notes on `scripts/run-conformance.sh`: `MODE` is `server` or `client`; `PORT` defaults to 3010 and the script **exits immediately if the port is taken** (kill the leftover or pick another port); `CONFORMANCE_SPEC_VERSION` selects the baseline (`tests/conformance/baseline-2026-07-28.yaml` / `baseline-2025-11-25.yaml` / the default `baseline.yaml`); the `2026-07-28` run starts the server with `--stateless`; the referee itself is fetched via `npx -y @modelcontextprotocol/conformance@0.2.0`, which needs network access. Entries inside a baseline are "known not to pass yet" — **newly appearing unexpected failures are the regression signal**.
 
 ## Complete code
 
