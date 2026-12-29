@@ -753,13 +753,8 @@ JsonValue EventsServer::SubscribeWebhook(const JsonRpcRequest& req,
     const std::string mode = RequireString(*delivery, "mode");
     if (mode != "webhook") ThrowEventError(-32602, "unsupported delivery mode");
     const std::string url = RequireString(*delivery, "url");
-    if (url.size() > 2048 || url.compare(0, 8, "https://") != 0) {
-        ThrowEventError(-32602, "delivery.url must use https");
-    }
-    for (char c : url) {
-        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
-            ThrowEventError(-32602, "delivery.url contains control characters");
-        }
+    if (!ValidateCallbackUrl(url, options_.webhook_policy)) {
+        ThrowEventError(-32602, "delivery.url must be a valid routable https url");
     }
     const std::string secret = RequireString(*delivery, "secret");
     if (secret.compare(0, 6, "whsec_") != 0) {

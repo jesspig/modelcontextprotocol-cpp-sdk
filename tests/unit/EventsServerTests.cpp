@@ -265,3 +265,29 @@ TEST(EventsServerTest, DescriptorValidationRejectsInvalidDelivery) {
     ASSERT_EQ(listed.Find("events")->GetArray().size(), 1u);
     EXPECT_EQ(listed.Find("events")->GetArray()[0].Find("delivery")->GetArray().size(), 1u);
 }
+
+TEST(EventsServerTest, WebhookSubscriptionRejectsPrivateAndMetadataUrls) {
+    EventsServer server(EnabledOptions());
+    server.RegisterEventType(MakeDescriptor("incident.created", {"webhook"}));
+    auto make_sub = [](const std::string& url) {
+        return MakeRequest(kEventsSubscribe,
+            std::string("{\"name\":\"incident.created\",\"arguments\":{\"severity\":\"P1\"},") +
+            "\"delivery\":{\"mode\":\"webhook\",\"url\":\"" + url +
+            "\",\"secret\":\"" + ValidSecret() + "\"}}");
+    };
+    EXPECT_THROW((void)server.HandleRequest(make_sub("https://127.0.0.1/hook"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub(
+        "https://169.254.169.254/latest/meta-data"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub("https://[::1]/hook"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub(
+        "https://hooks.example.com:" + std::string(64, '9') + "/hook"), "alice"), McpError);
+    EXPECT_NO_THROW((void)server.HandleRequest(make_sub("https://hooks.example.com/hook"), "alice"));
+    EXPECT_EQ(server.ActiveSubscriptionCount(), 1u);
+
+    EventsOptions permissive = EnabledOptions();
+    permissive.webhook_policy.allow_private_addresses = true;
+    EventsServer local_server(permissive);
+    local_server.RegisterEventType(MakeDescriptor("incident.created", {"webhook"}));
+    EXPECT_NO_THROW((void)local_server.HandleRequest(
+        make_sub("https://127.0.0.1/hook"), "alice"));
+}

@@ -2412,6 +2412,26 @@ TEST(OAuthTest, TriggerWebhookLogDoesNotLeakWebhookUrl) {
     EXPECT_NE(captured.find("127.0.0.1"), std::string::npos);
 }
 
+TEST(OAuthTest, TriggerWebhookRejectsLoopbackAndMetadataTargets) {
+    std::string captured;
+    auto previous_handler = mcp::GetLogHandler();
+    auto previous_level = mcp::GetLogLevel();
+    mcp::SetLogLevel(mcp::LogLevel::Warning);
+    mcp::SetLogHandler([&captured](const mcp::LogRecord& record) {
+        captured += std::string(record.message);
+        captured += "\n";
+    });
+    mcp::ext::PostTriggerWebhook("http://127.0.0.1:1/hook", "{}",
+        std::chrono::milliseconds(200));
+    mcp::ext::PostTriggerWebhook("https://169.254.169.254/latest/meta-data", "{}",
+        std::chrono::milliseconds(200));
+    mcp::SetLogHandler(previous_handler);
+    mcp::SetLogLevel(previous_level);
+
+    EXPECT_NE(captured.find("blocked unsafe webhook target"), std::string::npos);
+    EXPECT_EQ(captured.find("169.254.169.254/latest/meta-data"), std::string::npos);
+}
+
 TEST(OAuthFallbackTest, StrictDefaults) {
     OAuthClientOptions opts;
     EXPECT_TRUE(opts.require_iss_when_advertised);

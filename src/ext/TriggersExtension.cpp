@@ -9,18 +9,6 @@
 
 namespace mcp {
 namespace ext {
-namespace triggers_final_internal {
-
-bool IsHttpsWebhook(std::string_view url) {
-    if (url.size() < 9 || url.size() > 2048 || url.compare(0, 8, "https://") != 0) return false;
-    const size_t end = url.find_first_of("/?#", 8);
-    const std::string_view authority = end == std::string_view::npos
-        ? url.substr(8) : url.substr(8, end - 8);
-    return !authority.empty() && authority.find('@') == std::string_view::npos;
-}
-
-} // namespace triggers_final_internal
-
 TriggersExtension::TriggersExtension(TriggersExtensionOptions options)
     : options_(std::move(options)) {}
 
@@ -34,8 +22,8 @@ void TriggersExtension::Register(const std::string& id, std::vector<std::string>
     if (!options_.enabled) {
         throw McpError(McpErrorCode::MethodNotFound, "triggers extension is disabled");
     }
-    if (!triggers_final_internal::IsHttpsWebhook(webhook_url)) {
-        throw McpError(McpErrorCode::InvalidParams, "trigger webhook must use https");
+    if (!events::ValidateCallbackUrl(webhook_url, options_.webhook_policy)) {
+        throw McpError(McpErrorCode::InvalidParams, "invalid or non-routable trigger webhook");
     }
     registry_.Register(id, std::move(types), std::move(webhook_url));
 }

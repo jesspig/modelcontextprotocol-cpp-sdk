@@ -3,6 +3,7 @@
 #include <mcp/JsonRpc.hpp>
 #include <mcp/JsonValue.hpp>
 #include <mcp/ext/Triggers.hpp>
+#include <mcp/ext/WebhookSecurity.hpp>
 
 #include <cstddef>
 #include <optional>
@@ -16,6 +17,7 @@ inline constexpr std::string_view kTriggersCapabilityKey =
 
 struct TriggersExtensionOptions {
     bool enabled{false};
+    events::WebhookPolicy webhook_policy;
 };
 
 class MCP_API TriggersExtension {
