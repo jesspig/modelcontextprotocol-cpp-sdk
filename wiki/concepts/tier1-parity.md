@@ -65,7 +65,13 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 | 客户端控制面 | 对等 | 新增 `SendRequest`（缺省注入 client meta）、`SendNotification`、`CancelRequest`（`notifications/cancelled`）、`SetLoggingLevel`（仅 legacy，modern 抛 `ProtocolViolation`）（`1b582d9`） |
 | tools/list 顺序 | 对等 | 工具容器改为按名称有序的 `std::map`，普通列表与渐进分页输出一致顺序（`1c75c67`） |
 | private 缓存授权分区 | 对等 | private 键附授权上下文；`cache_auth_context` 变化与 `Close` 清空 private；public 跨上下文共享；`Invalidate` 跨上下文删同键（`16cfa93`） |
-| sampling | legacy partial | `SamplingHandler` 仍可用但已废弃（SEP-2577）；SEP-1577 已补 `tools`/`toolChoice`/`includeContext` 参数与 `sampling.tools` 能力门（A 类，缺省等价旧行为），MRTR 双路径对缺失能力返回 `-32021`；内容数组与 `ToolUseContent`/`ToolResultContent` 已补齐（A 类，单块线格式不变），消息平衡校验已落地（仅含工具内容块时校验，A 类），服务端工具循环未落地，modern 不视为完整能力，不列为本轮 Tier1 收口项 |
+| sampling | legacy partial | `SamplingHandler` 仍可用但已废弃（SEP-2577）；SEP-1577 已补 `tools`/`toolChoice`/`includeContext` 参数与 `sampling.tools` 能力门（A 类，缺省等价旧行为），MRTR 双路径对缺失能力返回 `-32021`；内容数组与 `ToolUseContent`/`ToolResultContent` 已补齐（A 类，单块线格式不变），消息平衡校验已落地（仅含工具内容块时校验，A 类），线协议三单元（参数/能力门、工具内容块与内容数组、消息平衡校验）已补齐；服务端按工具结果再次采样构成应用层工具循环，SDK 提供类型、校验与能力门原语，不代应用执行循环 |
+
+## conformance modern 两腿复验（2026-12-29，TMP/TEMP 重定向至构建内目录）
+
+- server modern 2026-07-28：**197 passed / 0 failed**（含 10 个 tasks 扩展场景全绿与 `json-schema-2020-12` 8/0；此前 22~26 项 tasks 失败均为系统 Temp 目录拒绝 clang-cl 独占临时文件写入所致，非源码缺陷，详见 [/tests.md](/tests.md)）
+- client modern 2026-07-28：451 passed / 9 failed（9 项均为本机无 OpenSSL 的 ES256/DPoP 环境限制），三份 per-leg 基线保持 0 条目
+- legacy 两腿本轮未复跑，历史实测见下节
 
 ## conformance 四 leg（2026-10-29 复跑实测）
 
@@ -90,7 +96,7 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 
 本轮 `tasks-*` 10 个扩展场景仍有 26 项失败（referee 判 expected，不计 core MUST）；`--suite all --force` 额外披露 pending `server-sse-polling` 0/0（fixture 未覆盖，不写基线）。schema 侧：ext-tasks v2 固定快照 22/22 正反例通过；官方 JSON Schema Test Suite `e2a68a15...` 405 组 / 1300 例 / 142 跳过 / 2 失败（设计性 fail-closed，与上节 T-09 终态一致）。结论：**核心官方 MUST 场景四腿均无失败（除 9 项 OpenSSL 环境限制），ST-05 发布门达成**；未把失败重新标为不支持、未扩大基线。
 
-该轮（T-21）测试计数为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021），仅作历史对照；当前测试基线为静态 **1367** 用例 / **6731** 断言、**31** 个 gtest 目标（Windows `ctest -N` 注册 **1345**，差 22 为条件编译与环境门用例），逐目标分布见 [/tests.md](/tests.md)。conformance 结果为 T-21 四 leg 实测；当前三份 per-leg 基线（`baseline.yaml` / `baseline-2025-11-25.yaml` / `baseline-2026-07-28.yaml`）均为 0 条目，详见 [/tests.md](/tests.md)。
+该轮（T-21）测试计数为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021），仅作历史对照；当前测试基线为静态 **1378** 用例 / **6842** 断言、**31** 个 gtest 目标（Windows `ctest -N` 注册 **1356**，差 22 为条件编译与环境门用例），逐目标分布见 [/tests.md](/tests.md)。conformance 结果为 T-21 四 leg 实测；当前三份 per-leg 基线（`baseline.yaml` / `baseline-2025-11-25.yaml` / `baseline-2026-07-28.yaml`）均为 0 条目，详见 [/tests.md](/tests.md)。
 
 ## A-T2 auth 进展（fixture 真实流联调）
 
@@ -146,7 +152,7 @@ CI 另改 per-leg 基线映射：`.github/workflows/conformance.yml` 的 server/
 
 
 
-C++ 0.3.13 现状以 2026-12-28 对齐后的 `cmake --preset debug`、`cmake --build --preset debug`（386/386）与 `ctest --test-dir build/debug -N`（Total Tests: **1345**，静态 1367 / 6731 断言）实测为当前基准，替代上文 2026-11-18 历史版本快照；对齐前 45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照；剩余缺口（sampling legacy partial、未落地的 `tasks/create` 线协议方法、本机无 OpenSSL 导致的 9 项 ES256/DPoP 限制、TS v2 拆包与其余五席互操作 BLOCKED）见 [/tests.md](/tests.md) 与 [cross-sdk-interop.md](cross-sdk-interop.md)，不据此宣称零缺口全量对齐。
+C++ 0.3.13 现状以 2026-12-29 实测的 `cmake --preset debug`、`cmake --build --preset debug`、`ctest --preset debug --output-on-failure`（**1356/1356**，`ctest -N` Total Tests: **1356**，静态 1378 / 6842 断言）为当前基准，替代上文 2026-11-18 历史版本快照；对齐前 45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照；剩余缺口（服务端采样工具循环属应用层职责、本机无 OpenSSL 导致的 9 项 ES256/DPoP 限制、TS v2 拆包与其余五席互操作 BLOCKED、授权服务器三场景无 AS fixture、Windows clang-cl 缺 libFuzzer 运行库）见 [/tests.md](/tests.md) 与 [cross-sdk-interop.md](cross-sdk-interop.md)，不据此宣称零缺口全量对齐。SEP-2663 任务创建为服务端决定的 `tools/call` 异步化，并不存在 `tasks/create` 线协议方法（referee `@modelcontextprotocol/conformance@0.2.0` 全包无该字符串），此前记为「未落地的 tasks/create 线协议方法」属误记，现已澄清。
 
 
 ## T-23 七席版本刷新与互操作矩阵（2026-12-28）

@@ -12,7 +12,7 @@ ctest --preset debug --output-on-failure
 
 - 仅 Ninja；CMake 3.28+、C++17 强制。单用例 `ctest --preset debug -R 'XxxTest.CaseName'`，或 `build/debug/tests/unit/mcp-core-tests --gtest_filter='XxxTest.*'`。示例需 `-DMCP_BUILD_EXAMPLES=ON`（预设默认 OFF）；conformance fixture 需 `-DMCP_BUILD_CONFORMANCE=ON`，fixture 与基线见 [wiki/tests.md](wiki/tests.md)。
 - 编译器自动探测：Windows 优先 clang-cl，Linux 优先 clang++-19 起，仅 MSVC 时显式 `-DCMAKE_CXX_COMPILER=cl`；`-DMCP_WERROR=ON` 才警告即错误（本地默认关，CI 自动开）。configure 不拉第三方，唯一可选系统依赖 OpenSSL：`-DMCP_WITH_OPENSSL=AUTO|ON|OFF`（默认 `AUTO` 按 `find_package` 结果启用，`ON` 未找到即 configure 失败，`OFF` 强制禁用；仅 3.x/4.x）；未启用则禁 TLS，PKCE 随机源回退 `BCryptGenRandom`/`random_device`，SHA-256 恒为内置实现。
-- 本机基线（Windows、OpenSSL 未探到）：31 个 gtest 测试可执行目标（其中 20 个纳入 Werror 清单）/ 1345 ctest 用例（T-25 实测，含 1 项既有 Skipped）；静态 `TEST/TEST_F/TEST_P` 1367、断言 token 6731，条件编译与环境门差 22（9 个 FileTokenCache POSIX 专属 + 4 个 PosixStdioEnvTest + 3 个 SpawnTest POSIX + 2 个 TransportTest stdio POSIX + 2 个 TLS 专属 + 1 个官方 Schema suite 环境门 + 1 个 OpenSSL 专属）的逐项明细见 [wiki/tests.md](wiki/tests.md)；自查 `ctest --test-dir build/debug -N`。
+- 本机基线（Windows、OpenSSL 未探到）：31 个 gtest 测试可执行目标（其中 20 个纳入 Werror 清单）/ 1356 ctest 用例（2026-12-29 实测，含 1 项既有 Skipped）；静态 `TEST/TEST_F/TEST_P` 1378、断言 token 6842，条件编译与环境门差 22（9 个 FileTokenCache POSIX 专属 + 4 个 PosixStdioEnvTest + 3 个 SpawnTest POSIX + 2 个 TransportTest stdio POSIX + 2 个 TLS 专属 + 1 个官方 Schema suite 环境门 + 1 个 OpenSSL 专属）的逐项明细见 [wiki/tests.md](wiki/tests.md)；自查 `ctest --test-dir build/debug -N`。
 - 测试栈 googletest（子模块 `third_party/googletest`），目标链 `mcp-test-support` + `GTest::gtest_main`，注册走 `mcp_discover_tests`。`WireCodec::ValidateResponse`/`StampOutgoingRequest` 无生产调用者但有测试守护，不是死代码，勿删；集成测试护栏 `MCP_RUN_WITH_TIMEOUT`（`tests/support/include/mcp/test/McpTimeout.hpp`，默认 10s）超时打印 Failure 并 `std::_Exit(EXIT_FAILURE)` 硬退出整个进程，勿改回永久阻塞。
 
 ## 关键陷阱（每条都曾踩坑）
@@ -25,6 +25,7 @@ ctest --preset debug --output-on-failure
 6. **`SamplingHandler`/`RootsHandler` 已废弃**（SEP-2577），新代码用 `ElicitationHandler`（MRTR）。
 7. **Auto 模式协商回退按传输分类**：stdio 类（`IsStdioLikeTransport` RTTI 匹配 `InMemoryTransportImpl`/`StdioClientSessionTransport`）探测失败回退 `initialize`，网络类抛错；`-32022` 且 supported 含最新版本时 corrective 重试一次，二次拒绝为硬错误。详见 [wiki/concepts/version-negotiation.md](wiki/concepts/version-negotiation.md)。
 8. **GCC 独有 `-Wdangling-else`**：断言宏自带 `if/else`，禁止作无括号单语句体——`if (c) EXPECT_EQ(a, b);` 在 GCC 下即 `-Werror` 硬错误，必须补 `{}`；只有 Linux-gcc job 能兜住。
+9. **Windows 系统 Temp 权限**：系统 Temp 目录拒绝 clang-cl 产物写或创建独占临时文件时，会出现大批文件系统/进程生成类 ctest 失败及 conformance tasks 扩展失败（`task store: failed to persist task`、`atomic write: failed to create an exclusive temp file for ...`）；把 `TMP`/`TEMP` 重定向到工作区 `build/debug/mcp-tmp` 后即可复验（1356/1356、server modern 197/0），属环境权限而非源码缺陷，勿改系统 ACL 或源码规避。
 
 ## 版本与发布边界
 

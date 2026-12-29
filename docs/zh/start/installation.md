@@ -113,7 +113,7 @@ cmake --build --preset debug
 ctest --preset debug --output-on-failure
 ```
 
-期望：configure 打印 `[mcp] SDK version: 0.3.13` 与 OpenSSL 档位结论；构建零错误；`ctest` 全量通过。最新实测基线为 Windows clang-cl 注册 1345 例（T-25，debug Unity ON/OFF 与 release LTO 三配置均 1345/1345，含 1 项既有 Skipped；静态 1367 例 / 6731 断言，差 22 项条件编译与环境门用例的明细见 wiki/tests.md）；历史 1242/1243/1266 例与旧发布 tag 的 1037 例属先前口径，不要用它判断本版回归。只想验证库能链上，就写一个只 `#include <mcp/client/McpClient.hpp>` 并 `target_link_libraries(... mcp-client)` 的最小可执行文件构建一次。
+期望：configure 打印 `[mcp] SDK version: 0.3.13` 与 OpenSSL 档位结论；构建零错误；`ctest` 全量通过。最新实测基线为 Windows clang-cl 注册 1356 例（2026-12-29 全量 ctest 1356/1356，含 1 项既有 Skipped；静态 1378 例 / 6842 断言，差 22 项条件编译与环境门用例的明细见 wiki/tests.md）；历史 1242/1243/1266 例与旧发布 tag 的 1037 例属先前口径，不要用它判断本版回归。只想验证库能链上，就写一个只 `#include <mcp/client/McpClient.hpp>` 并 `target_link_libraries(... mcp-client)` 的最小可执行文件构建一次。
 
 ## 下一步
 
