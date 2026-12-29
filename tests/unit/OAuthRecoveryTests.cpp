@@ -419,3 +419,24 @@ TEST(OAuthRecoveryTest, ConcurrentAccessTokenRefreshUpdatesFollowerRecoveryActio
     EXPECT_EQ(as.token_requests.load(), 1);
     as.server.Stop();
 }
+
+TEST(OAuthRecoveryTest, FlowClientRedactsPersistedDpopPrivateKey) {
+    RecoveryAs as(19690);
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreTokens(MakeToken("valid-token", "valid-refresh",
+        4102444800000, {"a"}));
+    cache->StoreDpopKey({"dpop-x", "dpop-y", "recovery-dpop-scalar"});
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::ExistingToken;
+    options.server_url = as.issuer;
+    options.client_id = "recovery-client";
+    options.token_cache = cache;
+    OAuthFlowClient client(options);
+
+    const std::string redacted = client.RedactSecrets(
+        "d=recovery-dpop-scalar tok=valid-token");
+    EXPECT_EQ(redacted.find("recovery-dpop-scalar"), std::string::npos);
+    EXPECT_EQ(redacted.find("valid-token"), std::string::npos);
+    EXPECT_NE(redacted.find("<redacted>"), std::string::npos);
+    as.server.Stop();
+}

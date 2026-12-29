@@ -33,6 +33,7 @@ struct OAuthFlowOptions {
     std::function<void(const TokenContainer&)> token_update_handler;
     bool auto_refresh{true};
     int64_t refresh_margin_ms{60000};
+    std::optional<bool> allow_legacy_metadata_fallback;
 };
 
 } // namespace mcp

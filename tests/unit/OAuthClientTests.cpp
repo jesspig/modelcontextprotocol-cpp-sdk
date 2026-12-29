@@ -47,6 +47,12 @@ struct LocalAs {
     explicit LocalAs(uint16_t base_port)
         : port(PickFreePort(base_port)), server(port) {
         issuer = "http://127.0.0.1:" + std::to_string(port);
+        server.SetHandler("GET", "/.well-known/oauth-protected-resource",
+            [this](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
+                resp.body = "{\"resource\":\"" + issuer +
+                    "\",\"authorization_servers\":[\"" + issuer +
+                    "\"],\"scopes_supported\":[\"a\",\"b\",\"c\"]}";
+            });
         server.SetHandler("GET", "/.well-known/oauth-authorization-server",
             [this](const mcp::HttpRequest&, mcp::HttpResponse& resp) {
                 resp.body = "{\"issuer\":\"" + issuer +
@@ -253,5 +259,113 @@ TEST(OAuthFlowClientTest, LegacyFallbackEndpointsCompleteAuthorizationFlow) {
     EXPECT_EQ(authorization_requests.load(), 1);
     EXPECT_EQ(token_requests.load(), 1);
     EXPECT_EQ(provider.GetAccessToken(), "legacy-token");
+    as.Stop();
+}
+
+TEST(OAuthFlowClientTest, LegacyFallbackDisabledByDefaultInFlowClient) {
+    const uint16_t port = PickFreePort(18960);
+    HttpServer as(port);
+    const std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    std::atomic<int> authorization_requests{0};
+    std::atomic<int> token_requests{0};
+    as.SetHandler("POST", "/token",
+        [&](const HttpRequest& req, HttpResponse& resp) {
+            ++token_requests;
+            EXPECT_NE(req.body.find("grant_type=authorization_code"), std::string::npos);
+            resp.body = "{\"access_token\":\"legacy-token\",\"token_type\":\"Bearer\","
+                "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    as.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::BrowserInteractive;
+    options.server_url = issuer;
+    options.redirect_uri = "http://127.0.0.1/callback";
+    options.client_id = "legacy-client";
+    options.scopes = {"a"};
+    std::string seen_url;
+    options.authorization_redirect_handler = [&](std::string_view url) {
+        ++authorization_requests;
+        seen_url = std::string(url);
+    };
+    options.authorization_code_callback = [&]() -> std::optional<AuthorizationCodeResult> {
+        return AuthorizationCodeResult{"legacy-code", ExtractState(seen_url),
+            std::nullopt, std::nullopt};
+    };
+    OAuthFlowClient strict_client(options);
+    EXPECT_FALSE(strict_client.Authenticate());
+    EXPECT_EQ(authorization_requests.load(), 0);
+    EXPECT_EQ(token_requests.load(), 0);
+
+    options.allow_legacy_metadata_fallback = true;
+    OAuthFlowClient permissive_client(options);
+    EXPECT_TRUE(permissive_client.Authenticate());
+    EXPECT_EQ(permissive_client.GetAccessToken(), "legacy-token");
+    EXPECT_EQ(authorization_requests.load(), 1);
+    EXPECT_EQ(token_requests.load(), 1);
+    as.Stop();
+}
+
+TEST(OAuthFlowClientTest, RedactsDynamicClientSecretAndDpopPrivateKey) {
+    const uint16_t port = PickFreePort(18970);
+    HttpServer as(port);
+    const std::string issuer = "http://127.0.0.1:" + std::to_string(port);
+    as.SetHandler("GET", "/.well-known/oauth-protected-resource",
+        [&](const HttpRequest&, HttpResponse& resp) {
+            resp.body = "{\"resource\":\"" + issuer +
+                "\",\"authorization_servers\":[\"" + issuer + "\"]," +
+                "\"scopes_supported\":[\"a\"]}";
+        });
+    as.SetHandler("GET", "/.well-known/oauth-authorization-server",
+        [&](const HttpRequest&, HttpResponse& resp) {
+            resp.body = "{\"issuer\":\"" + issuer +
+                "\",\"authorization_endpoint\":\"" + issuer + "/authorize" +
+                "\",\"token_endpoint\":\"" + issuer + "/token" +
+                "\",\"registration_endpoint\":\"" + issuer + "/register" +
+                "\",\"response_types_supported\":[\"code\"]," +
+                "\"grant_types_supported\":[\"authorization_code\"]," +
+                "\"code_challenge_methods_supported\":[\"S256\"]," +
+                "\"token_endpoint_auth_methods_supported\":[\"client_secret_post\"]}";
+        });
+    as.SetHandler("POST", "/register",
+        [](const HttpRequest&, HttpResponse& resp) {
+            resp.body = R"({"client_id":"dynamic-client","client_secret":"dynamic-secret-value","token_endpoint_auth_method":"client_secret_post"})";
+        });
+    as.SetHandler("POST", "/token",
+        [&](const HttpRequest&, HttpResponse& resp) {
+            resp.body = "{\"access_token\":\"dynamic-flow-token\",\"token_type\":\"Bearer\","
+                "\"expires_in\":3600,\"iss\":\"" + issuer + "\"}";
+        });
+    as.Start();
+    ASSERT_TRUE(WaitUntilReady(port));
+
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreDpopKey({"dpop-x", "dpop-y", "dpop-private-scalar"});
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::BrowserInteractive;
+    options.server_url = issuer;
+    options.redirect_uri = "http://127.0.0.1/callback";
+    options.scopes = {"a"};
+    options.token_cache = cache;
+    std::string seen_url;
+    options.authorization_redirect_handler = [&](std::string_view url) {
+        seen_url = std::string(url);
+    };
+    options.authorization_code_callback = [&]() -> std::optional<AuthorizationCodeResult> {
+        return AuthorizationCodeResult{"auth-code", ExtractState(seen_url),
+            std::nullopt, std::nullopt};
+    };
+    OAuthFlowClient client(options);
+    ASSERT_TRUE(client.Authenticate());
+    EXPECT_EQ(client.GetAccessToken(), "dynamic-flow-token");
+
+    const std::string raw = "dyn=dynamic-secret-value d=dpop-private-scalar "
+        "tok=dynamic-flow-token";
+    const std::string redacted = client.RedactSecrets(raw);
+    EXPECT_EQ(redacted.find("dynamic-secret-value"), std::string::npos);
+    EXPECT_EQ(redacted.find("dpop-private-scalar"), std::string::npos);
+    EXPECT_EQ(redacted.find("dynamic-flow-token"), std::string::npos);
+    EXPECT_NE(redacted.find("<redacted>"), std::string::npos);
     as.Stop();
 }
