@@ -31,6 +31,7 @@ struct EventsOptions {
     int64_t default_heartbeat_ms{kDefaultHeartbeatMs};
     int64_t default_ttl_ms{kDefaultTtlMs};
     WebhookPolicy webhook_policy;
+    std::optional<bool> filter_arguments;
 };
 
 struct StoredEvent {
@@ -109,6 +110,7 @@ private:
         std::string name;
         std::string arguments_canonical;
         std::string secret;
+        uint64_t after_seq{0};
         int64_t expires_at_ms{0};
     };
 

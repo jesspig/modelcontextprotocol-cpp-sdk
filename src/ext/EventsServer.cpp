@@ -220,6 +220,17 @@ JsonValue SerializeDescriptor(const EventTypeDescriptor& descriptor) {
     return out;
 }
 
+
+bool ArgumentsMatch(const JsonValue& arguments, const JsonValue& data) {
+    if (arguments.IsNull() || !arguments.IsObject()) return true;
+    if (!data.IsObject()) return false;
+    for (const auto& [key, value] : arguments.GetObject()) {
+        const JsonValue* actual = data.Find(key);
+        if (!actual || actual->Dump() != value.Dump()) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 InMemoryEventStore::InMemoryEventStore(size_t capacity)
@@ -297,6 +308,7 @@ std::optional<JsonValue> EventsServer::CapabilitySettings() const {
     if (!options_.enabled) return std::nullopt;
     JsonValue settings = MakeObject();
     settings["listChanged"] = JsonValue(options_.list_changed);
+    settings["argumentsFiltering"] = JsonValue(options_.filter_arguments.value_or(false));
     return settings;
 }
 
@@ -476,6 +488,8 @@ JsonValue EventsServer::PollEvents(const JsonRpcRequest& req, int64_t now_ms) {
         const int64_t floor_ms = max_age_ms > 0 ? now_ms - max_age_ms : 0;
         for (const auto& item : stored) {
             last_seq = item.sequence;
+            if (options_.filter_arguments.value_or(false) &&
+                !ArgumentsMatch(arguments, item.occurrence.data)) continue;
             if (floor_ms > 0) {
                 auto event_ms = ParseIso8601Ms(item.occurrence.timestamp);
                 if (!event_ms || *event_ms < floor_ms) {
@@ -527,6 +541,12 @@ JsonValue EventsServer::StartStream(const JsonRpcRequest& req,
         ThrowEventError(static_cast<int32_t>(McpErrorCode::MethodNotFound),
             "method not found: " + req.method);
     }
+    if (cancel_token.IsCancelled()) {
+        JsonValue result = MakeObject();
+        result["resultType"] = JsonValue("complete");
+        result["_meta"] = MakeMeta(req.id);
+        return result;
+    }
     (void)principal;
     const JsonValue owned_params = req.params.value_or(JsonValue(JsonValue::object_tag));
     const JsonValue& params = RequireObject(owned_params, "params");
@@ -563,6 +583,7 @@ JsonValue EventsServer::StartStream(const JsonRpcRequest& req,
     }
 
     auto send_notification = callbacks.send_notification;
+    std::string key;
     JsonValue active;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -572,7 +593,7 @@ JsonValue EventsServer::StartStream(const JsonRpcRequest& req,
             data["max"] = JsonValue(static_cast<int64_t>(options_.max_subscriptions));
             ThrowEventError(kResourceExhausted, "stream limit reached", std::move(data));
         }
-        const std::string key = "stream_" + std::to_string(next_stream_id_++);
+        key = "stream_" + std::to_string(next_stream_id_++);
         StreamState state;
         state.subscription_id = req.id;
         state.name = name;
@@ -580,11 +601,6 @@ JsonValue EventsServer::StartStream(const JsonRpcRequest& req,
         state.callbacks = std::move(callbacks);
         state.cancel_token = cancel_token;
         streams_.emplace(key, std::move(state));
-        cancel_token.AddCancelHandler([this, key](std::string_view) {
-            std::lock_guard<std::mutex> guard(mutex_);
-            streams_.erase(key);
-        });
-
         JsonValue active_params = MakeObject();
         active_params["cursor"] = JsonValue(MakeCursor(after_seq));
         active_params["truncated"] = JsonValue(truncated);
@@ -595,6 +611,10 @@ JsonValue EventsServer::StartStream(const JsonRpcRequest& req,
         active["method"] = JsonValue(std::string(kNotificationActive));
         active["params"] = std::move(active_params);
     }
+    cancel_token.AddCancelHandler([this, key](std::string_view) {
+        std::lock_guard<std::mutex> guard(mutex_);
+        streams_.erase(key);
+    });
     if (send_notification) send_notification(active);
 
     JsonValue result = MakeObject();
@@ -640,6 +660,15 @@ void EventsServer::DeliverToStreams(const EventOccurrence& occurrence, uint64_t 
         for (auto& [key, stream] : streams_) {
             if (stream.cancel_token.IsCancelled() || stream.name != occurrence.name) {
                 continue;
+            }
+            if (options_.filter_arguments.value_or(false)) {
+                JsonValue stream_arguments;
+                try {
+                    stream_arguments = JsonValue::Parse(stream.arguments_canonical);
+                } catch (...) {
+                    continue;
+                }
+                if (!ArgumentsMatch(stream_arguments, occurrence.data)) continue;
             }
             if (stream.pending.size() >= options_.max_stream_queue) {
                 JsonValue error = MakeObject();
@@ -777,9 +806,16 @@ JsonValue EventsServer::SubscribeWebhook(const JsonRpcRequest& req,
     } else {
         expires_at_ms = now_ms + options_.default_ttl_ms;
     }
+    uint64_t after_seq = store_->CurrentSequence();
+    bool truncated = false;
     if (const JsonValue* cursor = OptionalField(params, "cursor")) {
-        if (!cursor->IsString() || !ParseCursor(cursor->GetString())) {
-            ThrowEventError(-32602, "invalid cursor");
+        auto parsed = cursor->IsString() ? ParseCursor(cursor->GetString()) : std::nullopt;
+        if (!parsed) ThrowEventError(-32602, "invalid cursor");
+        after_seq = *parsed;
+        const uint64_t oldest = store_->OldestSequence();
+        if (after_seq + 1 < oldest) {
+            after_seq = oldest - 1;
+            truncated = true;
         }
     }
 
@@ -800,6 +836,7 @@ JsonValue EventsServer::SubscribeWebhook(const JsonRpcRequest& req,
         subscription.name = name;
         subscription.arguments_canonical = canonical_arguments;
         subscription.secret = secret;
+        subscription.after_seq = after_seq;
         subscription.expires_at_ms = expires_at_ms;
         subscriptions_.emplace(key, std::move(subscription));
     } else {
@@ -811,8 +848,8 @@ JsonValue EventsServer::SubscribeWebhook(const JsonRpcRequest& req,
     result["id"] = JsonValue(key);
     result["refreshBefore"] = expires_at_ms == 0
         ? JsonValue(nullptr) : JsonValue(FormatIso8601(expires_at_ms));
-    result["cursor"] = JsonValue(MakeCursor(store_->CurrentSequence()));
-    result["truncated"] = JsonValue(false);
+    result["cursor"] = JsonValue(MakeCursor(after_seq));
+    result["truncated"] = JsonValue(truncated);
     return result;
 }
 
