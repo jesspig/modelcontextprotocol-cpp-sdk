@@ -54,7 +54,7 @@ DPoP（RFC 9449）用持有者私钥签发的 JWS 证明把 access token 绑定�
 - `BuildDPoPProof(htm, htu, access_token)`：开关关直接返回空串；开则在 `dpop_mutex_` 保护下优先从 `ITokenCache::GetDpopKey()` 恢复已校验密钥，缺失才生成（`GenerateKey`）并写回缓存；nonce 从 `htu` 规范化 origin + 当前 token_type 对应的桶读取，命中才写 `nonce` claim。构造期同样恢复并校验持久化密钥，`ValidateKey`（不依赖 OpenSSL）校验 x/y/d 长度、曲线与 `d·G == (x,y)`，失配拒绝且不静默换 key。
 - `SetDPoPNonce(nonce)` / 旧 `ObserveDPoPNonce(nonce)`：委托到「当前桶」——最近一次 `BuildDPoPProof` / `ApplyDPoPProofHeader` / `SetDPoPNonceContext` 设置的 (origin, token_type)；不再存在全局单份 nonce。新增 `ObserveDPoPNonce(url, token_type, nonce)` 与 `GetDPoPNonce(url, token_type)` 供显式指定桶，跨桶不复用。
 - provider 自己发往授权服务器的 `HttpPost`（令牌交换 / 刷新 / 动态注册等）在开关开时自动附 `DPoP` 头（`:278-280`）；该请求**不带 `ath`**（`BuildDPoPProof` 未传 access_token）——按 RFC 9449，`ath` 只用于绑资源请求，授权服务器请求不绑
-- `ComputeThumbprint(x, y)` 提供 P-256 JWK 规范化指纹（SHA-256 of `{"crv","kty","x","y"}` 规范化 JSON），但 `RegisterClient` 的注册体未发送 `dpop_jkt`（注册字段为 `redirect_uris` / `client_name` / `application_type`，见 [/concepts/oauth.md](/concepts/oauth.md)）
+- `ComputeThumbprint(x, y)` 提供 P-256 JWK 规范化指纹（SHA-256 of `{"crv","kty","x","y"}` 规范化 JSON，内置摘要不依赖 OpenSSL）；公开 `DPoPKeyThumbprint()` 返回当前密钥指纹，`RegisterClient` 在 `enable_dpop` 时通过 `ClientRegistrationInfo::RegisterWithPolicy` 的 `dpop_jkt` 参数写入动态注册体（A 类默认零行为变化，未开 DPoP 时不发送；见 [/concepts/oauth.md](/concepts/oauth.md)）
 
 ## 逐请求 proof 与 nonce 重试（传输层接线）
 
@@ -72,11 +72,11 @@ provider 侧适配器（可直接绑到上述两个回调）：
 
 OpenSSL 缺失时 `GenerateKey`/`CreateProof` 抛错的既有失败语义保持不变——`ApplyDPoPProofHeader` **不静默跳过**，异常上抛（无 catch），与 `BuildDPoPProof` 一致；因此该能力**依赖 OpenSSL**。
 
-守护测试：`PerRequestHeadersInjectedOnEveryPost`、`DPoPNonceChallengeRetriesOnceWithFreshProof`、`DPoPNonceRetryBudgetIsSpentOnce`（[StreamableHttpTransportTests.cpp](../../tests/unit/StreamableHttpTransportTests.cpp)）；`DPoPProofHeaderAdapterSkipsWhenDisabled`、`DPoPProofHeaderAdapterStripsQueryAndVariesPerCall`、`DPoPNonceObservationFeedsNextProof`、`DpopNonceBucketsIsolatedByOriginAndTokenType`、`DpopLegacyNonceSetterDelegatesToCurrentBucket`、`DpopKeyRestoredFromCacheAcrossProviderRestart`（[OAuthTests.cpp](../../tests/unit/OAuthTests.cpp)）；密钥持久化与失配拒载见 `DpopKeyValidationAcceptsP256AndRejectsMismatch`、`DpopKeyPersistsAcrossInstances`、`MismatchedDpopKeyRejectedAndOriginalKept`（[FileTokenCacheTests.cpp](../../tests/unit/FileTokenCacheTests.cpp)）。
+守护测试：`PerRequestHeadersInjectedOnEveryPost`、`DPoPNonceChallengeRetriesOnceWithFreshProof`、`DPoPNonceRetryBudgetIsSpentOnce`（[StreamableHttpTransportTests.cpp](../../tests/unit/StreamableHttpTransportTests.cpp)）；`DPoPProofHeaderAdapterSkipsWhenDisabled`、`DPoPProofHeaderAdapterStripsQueryAndVariesPerCall`、`DPoPNonceObservationFeedsNextProof`、`DpopNonceBucketsIsolatedByOriginAndTokenType`、`DpopLegacyNonceSetterDelegatesToCurrentBucket`、`DpopKeyRestoredFromCacheAcrossProviderRestart`、`RegisterWithPolicyOmitsDpopJktByDefault`、`ProviderRegistersDpopJktFromCachedKey`（[OAuthTests.cpp](../../tests/unit/OAuthTests.cpp)）；密钥持久化与失配拒载见 `DpopKeyValidationAcceptsP256AndRejectsMismatch`、`DpopKeyPersistsAcrossInstances`、`MismatchedDpopKeyRejectedAndOriginalKept`（[FileTokenCacheTests.cpp](../../tests/unit/FileTokenCacheTests.cpp)）。
 
 ## 遗留
 
-- `RegisterClient` 注册体仍未发送 `dpop_jkt`（见上节），DPoP 绑定的动态注册未覆盖。已核实当时 referee（`@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `dist/index.js`，当前驱动包为 `0.2.0`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景不检查该字段；**且当前无法发送**——provider 的 `dpop_key_` 为私有成员且无公开 accessor，取不到 JKT 所需的 x/y，需先给 `OAuthClientProvider` 加公开的 `DPoPKeyThumbprint()` 之类接口。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
+- `RegisterClient` 已在 `enable_dpop` 时发送 `dpop_jkt`（见上节）；referee（`@modelcontextprotocol/conformance@0.2.0`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景仍不检查该字段，无法由 referee 覆盖验证，守护用例通过注入已校验密钥在无 OpenSSL 构建下验证注册体。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
 
 ## 相关页面
 

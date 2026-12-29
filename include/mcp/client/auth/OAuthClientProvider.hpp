@@ -105,6 +105,8 @@ public:
                                std::string_view htu,
                                std::optional<std::string_view> access_token = std::nullopt);
 
+    [[nodiscard]] std::optional<std::string> DPoPKeyThumbprint() const;
+
     void ApplyDPoPProofHeader(const HttpRequestHeaderContext& context,
                               std::map<std::string, std::string>& headers);
 
@@ -201,6 +203,10 @@ private:
     std::vector<std::string> ResolveScopes() const;
 
     bool FetchClientMetadataDocument();
+
+    void EnsureDPoPKeyLocked();
+
+    [[nodiscard]] std::optional<std::string> EnsureDPoPKeyThumbprint();
 
     [[nodiscard]] static std::string DPoPNonceBucket(
         std::string_view url, std::string_view token_type);
