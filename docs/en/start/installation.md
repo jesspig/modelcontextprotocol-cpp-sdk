@@ -113,7 +113,7 @@ cmake --build --preset debug
 ctest --preset debug --output-on-failure
 ```
 
-Expect configure to print `[mcp] SDK version: 0.3.13` plus the OpenSSL decision, the build to complete without errors, and `ctest` to pass in full. The latest measured baseline is 1356 registered cases on Windows clang-cl (2026-12-29; 1356/1356 full ctest, with 1 pre-existing Skipped case; 1378 static cases / 6842 assertion tokens, with the 22 conditionally excluded cases itemized in wiki/tests.md); the earlier 1242/1243/1266 figures and the 1037 figure from the released 0.3.12 tag are historical baselines and must not be used to judge regressions in this release. To verify linking only, build a minimal executable that includes `<mcp/client/McpClient.hpp>` and links `mcp-client`.
+Expect configure to print `[mcp] SDK version: 0.3.13` plus the OpenSSL decision, the build to complete without errors, and `ctest` to pass in full. The latest measured baseline is 1360 registered cases on Windows clang-cl with OpenSSL 4.1.1 (2026-12-29; 1360/1360 full ctest, with 1 pre-existing Skipped case; 1379 static cases / 6843 assertion tokens, with the 19 conditionally excluded cases itemized in wiki/tests.md); the earlier 1242/1243/1266 figures and the 1037 figure from the released 0.3.12 tag are historical baselines and must not be used to judge regressions in this release. To verify linking only, build a minimal executable that includes `<mcp/client/McpClient.hpp>` and links `mcp-client`.
 
 ## Next steps
 

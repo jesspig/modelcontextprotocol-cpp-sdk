@@ -72,11 +72,11 @@ provider 侧适配器（可直接绑到上述两个回调）：
 
 OpenSSL 缺失时 `GenerateKey`/`CreateProof` 抛错的既有失败语义保持不变——`ApplyDPoPProofHeader` **不静默跳过**，异常上抛（无 catch），与 `BuildDPoPProof` 一致；因此该能力**依赖 OpenSSL**。
 
-守护测试：`PerRequestHeadersInjectedOnEveryPost`、`DPoPNonceChallengeRetriesOnceWithFreshProof`、`DPoPNonceRetryBudgetIsSpentOnce`（[StreamableHttpTransportTests.cpp](../../tests/unit/StreamableHttpTransportTests.cpp)）；`DPoPProofHeaderAdapterSkipsWhenDisabled`、`DPoPProofHeaderAdapterStripsQueryAndVariesPerCall`、`DPoPNonceObservationFeedsNextProof`、`DpopNonceBucketsIsolatedByOriginAndTokenType`、`DpopLegacyNonceSetterDelegatesToCurrentBucket`、`DpopKeyRestoredFromCacheAcrossProviderRestart`、`RegisterWithPolicyOmitsDpopJktByDefault`、`ProviderRegistersDpopJktFromCachedKey`（[OAuthTests.cpp](../../tests/unit/OAuthTests.cpp)）；密钥持久化与失配拒载见 `DpopKeyValidationAcceptsP256AndRejectsMismatch`、`DpopKeyPersistsAcrossInstances`、`MismatchedDpopKeyRejectedAndOriginalKept`（[FileTokenCacheTests.cpp](../../tests/unit/FileTokenCacheTests.cpp)）。
+守护测试：`PerRequestHeadersInjectedOnEveryPost`、`DPoPNonceChallengeRetriesOnceWithFreshProof`、`DPoPNonceRetryBudgetIsSpentOnce`（[StreamableHttpTransportTests.cpp](../../tests/unit/StreamableHttpTransportTests.cpp)）；`DPoPProofHeaderAdapterSkipsWhenDisabled`、`DPoPProofHeaderAdapterStripsQueryAndVariesPerCall`、`DPoPNonceObservationFeedsNextProof`、`DpopNonceBucketsIsolatedByOriginAndTokenType`、`DpopLegacyNonceSetterDelegatesToCurrentBucket`、`DpopKeyRestoredFromCacheAcrossProviderRestart`、`RegisterWithPolicyOmitsDpopJktByDefault`、`ProviderRegistersDpopJktFromCachedKey`、`GeneratedDpopKeyPassesValidation`（[OAuthTests.cpp](../../tests/unit/OAuthTests.cpp)）；密钥持久化与失配拒载见 `DpopKeyValidationAcceptsP256AndRejectsMismatch`、`DpopKeyPersistsAcrossInstances`、`MismatchedDpopKeyRejectedAndOriginalKept`（[FileTokenCacheTests.cpp](../../tests/unit/FileTokenCacheTests.cpp)）。
 
 ## 遗留
 
-- `RegisterClient` 已在 `enable_dpop` 时发送 `dpop_jkt`（见上节）；referee（`@modelcontextprotocol/conformance@0.2.0`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景仍不检查该字段，无法由 referee 覆盖验证，守护用例通过注入已校验密钥在无 OpenSSL 构建下验证注册体。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
+- `RegisterClient` 已在 `enable_dpop` 时发送 `dpop_jkt`（见上节）；referee（`@modelcontextprotocol/conformance@0.2.0`）**全包不含 `dpop_jkt` 字样、`/register` handler 直接忽略未知字段**，故 conformance 的 `auth/dpop` 场景仍不检查该字段，无法由 referee 覆盖验证，守护用例通过注入已校验密钥在无 OpenSSL 构建下验证注册体。本机安装 OpenSSL 4.1.1 并修复内置 P-256 Jacobian 倍点公式后，`GenerateKey` 与 `ValidateKey` 对随机密钥全部匹配，conformance client modern **469 passed / 0 failed**（`auth/client-credentials-jwt` 7/0、`auth/dpop` 13/0、`auth/dpop-nonce` 15/0）。声明 `dpop_bound_access_tokens` 亦未实现（referee 元数据里刻意不广播该字段）
 
 ## 相关页面
 

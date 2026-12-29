@@ -683,6 +683,16 @@ TEST(OAuthTest, AuthChallengeTriggersRetryWithAuthorization) {
     server.Stop();
 }
 
+#ifdef MCP_HAVE_OPENSSL
+TEST(OAuthTest, GeneratedDpopKeyPassesValidation) {
+    for (int i = 0; i < 8; ++i) {
+        auto key = ext::dpop::GenerateKey();
+        EXPECT_TRUE(ext::dpop::ValidateKey(key)) << "x=" << key.x
+            << " y=" << key.y << " d=" << key.d;
+    }
+}
+#endif
+
 TEST(OAuthTest, DPoPDisabledByDefaultSkipsProof) {
     OAuthClientOptions opts;
     opts.server_url = "http://localhost:8080";
