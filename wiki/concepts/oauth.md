@@ -15,7 +15,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 ## DPoP 重放缓存与 WIF（T-21）
 
-`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后，超出容量时淘汰 `iat` 最旧条目，保证重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
+`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后先查重再淘汰，超出容量时按接收时间 `now_seconds` 淘汰最旧条目（不采信客户端可控 `iat`），保证满容量时时间窗内重放仍被拒绝且重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
 
 ## 过期会话恢复与 scope step-up 挑战（T-22）
 

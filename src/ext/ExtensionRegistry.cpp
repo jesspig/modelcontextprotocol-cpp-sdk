@@ -155,8 +155,8 @@ void ExtensionRegistry::Register(ExtensionDescriptor descriptor) {
 }
 
 void ExtensionRegistry::Freeze() {
-    (void)ResolveOrder();
     std::lock_guard<std::mutex> lock(mutex_);
+    (void)ResolveOrderLocked();
     capability_snapshot_ = registry_internal::MakeObject();
     for (const auto& [id, entry] : extensions_) {
         (*capability_snapshot_)[id] = entry.descriptor.capability_settings.value_or(
@@ -170,8 +170,7 @@ bool ExtensionRegistry::IsFrozen() const {
     return frozen_;
 }
 
-std::vector<std::string> ExtensionRegistry::ResolveOrder() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+std::vector<std::string> ExtensionRegistry::ResolveOrderLocked() const {
     std::map<std::string, int> color;
     std::vector<std::string> order;
     auto visit = [&](const std::string& id, auto& self) -> void {
@@ -196,6 +195,11 @@ std::vector<std::string> ExtensionRegistry::ResolveOrder() const {
         visit(id, visit);
     }
     return order;
+}
+
+std::vector<std::string> ExtensionRegistry::ResolveOrder() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return ResolveOrderLocked();
 }
 
 JsonValue ExtensionRegistry::BuildCapabilitySettings() const {

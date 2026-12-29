@@ -42,6 +42,17 @@ TEST(DPoPReplayTest, BoundedJtiCacheAndNonceFreshness) {
     EXPECT_FALSE(ext::dpop::IsNonceFresh(1100, 1000, 300));
 }
 
+TEST(DPoPReplayTest, FullCapacityRejectsReplayWithClientControlledIat) {
+    ext::dpop::JtiReplayCache cache(300, 2);
+    EXPECT_TRUE(cache.CheckAndStore("jti-old", 1, 1000));
+    EXPECT_TRUE(cache.CheckAndStore("jti-new", 9999999999, 1001));
+    EXPECT_FALSE(cache.CheckAndStore("jti-old", 1, 1002));
+    EXPECT_TRUE(cache.CheckAndStore("jti-next", 1002, 1002));
+    EXPECT_EQ(cache.Size(), 2u);
+    EXPECT_FALSE(cache.CheckAndStore("jti-new", 9999999999, 1002));
+    EXPECT_TRUE(cache.CheckAndStore("jti-old", 1, 1301));
+}
+
 #ifdef MCP_HAVE_OPENSSL
 TEST(DPoPReplayTest, Es256ProofClaims) {
     auto key = ext::dpop::GenerateKey();
