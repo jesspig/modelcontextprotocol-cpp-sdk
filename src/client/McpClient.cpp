@@ -650,6 +650,13 @@ McpClient::McpClient(
                     handler_->SendErrorResponse(req->id, error.Code(),
                         error.what(), std::nullopt, req->session_id);
                 }
+            },
+            [this](const JsonRpcMessage& message) {
+                const auto* req = AsRequest(message);
+                const std::string session = req ? req->session_id : std::string{};
+                return ext::MiddlewareContext::FromMessage(message,
+                    "",
+                    CurrentNegotiation()->negotiated_version);
             }));
         incoming = std::move(combined);
     }

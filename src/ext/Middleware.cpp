@@ -11,8 +11,10 @@ class MiddlewareMessageFilter final : public MessageFilter {
 public:
     MiddlewareMessageFilter(
         std::shared_ptr<const MiddlewareChain> chain,
-        std::function<void(const JsonRpcMessage&, const McpError&)> on_error)
-        : chain_(std::move(chain)), on_error_(std::move(on_error)) {}
+        std::function<void(const JsonRpcMessage&, const McpError&)> on_error,
+        std::function<MiddlewareContext(const JsonRpcMessage&)> context_factory)
+        : chain_(std::move(chain)), on_error_(std::move(on_error))
+        , context_factory_(std::move(context_factory)) {}
 
     void Filter(const JsonRpcMessage& message, MessageFilterNext next) override {
         if (!chain_ || chain_->Size() == 0) {
@@ -20,7 +22,9 @@ public:
             return;
         }
         try {
-            (void)chain_->Run(MiddlewareContext::FromMessage(message), next);
+            const MiddlewareContext context = context_factory_
+                ? context_factory_(message) : MiddlewareContext::FromMessage(message);
+            (void)chain_->Run(context, next);
         } catch (const McpError& error) {
             if (on_error_) on_error_(message, error);
         } catch (const std::exception&) {
@@ -34,6 +38,7 @@ public:
 private:
     std::shared_ptr<const MiddlewareChain> chain_;
     std::function<void(const JsonRpcMessage&, const McpError&)> on_error_;
+    std::function<MiddlewareContext(const JsonRpcMessage&)> context_factory_;
 };
 
 } // namespace middleware_internal
@@ -107,7 +112,8 @@ MiddlewareResult MiddlewareChain::Run(const MiddlewareContext& context,
             case MiddlewareAction::kInspect:
                 break;
             case MiddlewareAction::kModify:
-                current.message = result.message;
+                current = MiddlewareContext::FromMessage(result.message,
+                    current.principal, current.protocol_version);
                 modified = true;
                 break;
             case MiddlewareAction::kReject:
@@ -124,11 +130,13 @@ MiddlewareResult MiddlewareChain::Run(const MiddlewareContext& context,
 JsonRpcMessage MiddlewareChain::ExecuteThrough(
     FilterPipeline& legacy,
     const JsonRpcMessage& message,
-    std::function<void(const JsonRpcMessage&)> final_handler) const {
+    std::function<void(const JsonRpcMessage&)> final_handler,
+    const MiddlewareContext& base_context) const {
     JsonRpcMessage result = message;
     bool captured = false;
     legacy.Execute(message, [&](const JsonRpcMessage& after_legacy) {
-        (void)Run(MiddlewareContext::FromMessage(after_legacy),
+        (void)Run(MiddlewareContext::FromMessage(after_legacy,
+            base_context.principal, base_context.protocol_version),
             [&](const JsonRpcMessage& after_middleware) {
                 result = after_middleware;
                 captured = true;
@@ -140,9 +148,10 @@ JsonRpcMessage MiddlewareChain::ExecuteThrough(
 
 std::shared_ptr<MessageFilter> MakeMiddlewareFilter(
     std::shared_ptr<const MiddlewareChain> chain,
-    std::function<void(const JsonRpcMessage&, const McpError&)> on_error) {
+    std::function<void(const JsonRpcMessage&, const McpError&)> on_error,
+    std::function<MiddlewareContext(const JsonRpcMessage&)> context_factory) {
     return std::make_shared<middleware_internal::MiddlewareMessageFilter>(
-        std::move(chain), std::move(on_error));
+        std::move(chain), std::move(on_error), std::move(context_factory));
 }
 
 } // namespace ext

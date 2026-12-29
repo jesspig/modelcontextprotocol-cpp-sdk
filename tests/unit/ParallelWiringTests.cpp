@@ -14,7 +14,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -109,6 +111,46 @@ TEST(ParallelWiringTest, ServerMiddlewareChainRejectAndContinueEndToEnd) {
     EXPECT_GE(seen.load(), 1);
     auto tools = client->ListTools();
     EXPECT_EQ(tools.tools.size(), 1u);
+
+    client->Close();
+    server->Close();
+}
+
+TEST(ParallelWiringTest, ServerMiddlewareReceivesPrincipalAndNegotiatedVersion) {
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions sopts;
+    sopts.protocol_version = std::string(kLatestProtocolVersion);
+    sopts.default_principal = "alice";
+    auto chain = std::make_shared<MiddlewareChain>();
+    std::atomic<int> authenticated{0};
+    std::mutex versions_mutex;
+    std::vector<std::string> versions;
+    chain->AddServer([&](const MiddlewareContext& ctx) {
+        if (ctx.phase != MiddlewarePhase::kRequest) return MiddlewareResult::Continue();
+        {
+            std::lock_guard<std::mutex> lock(versions_mutex);
+            versions.push_back(ctx.protocol_version);
+        }
+        if (ctx.principal != "alice") {
+            return MiddlewareResult::Reject("authentication required", McpErrorCode::InvalidRequest);
+        }
+        authenticated.fetch_add(1);
+        return MiddlewareResult::Continue();
+    });
+    sopts.middleware_chain = chain;
+    auto server = McpServer::Create(std::move(pair.server), sopts);
+    server->RegisterTool(McpServerTool::Create("echo",
+        std::function<CallToolResult(const Ctx&)>([](const Ctx&) { return CallToolResult{}; })));
+
+    auto client = McpClient::Create(std::move(pair.client), ModernClientOptions());
+    auto tools = client->ListTools();
+    EXPECT_EQ(tools.tools.size(), 1u);
+    EXPECT_GE(authenticated.load(), 1);
+    {
+        std::lock_guard<std::mutex> lock(versions_mutex);
+        EXPECT_NE(std::find(versions.begin(), versions.end(),
+            std::string(kLatestProtocolVersion)), versions.end());
+    }
 
     client->Close();
     server->Close();

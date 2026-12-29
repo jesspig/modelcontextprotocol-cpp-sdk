@@ -1504,6 +1504,10 @@ McpServer::McpServer(
     , session_id_(MakeRandomHex(8))
 {
     SetEtagCacheEnabled(options_.enable_etag_cache);
+    if (!options_.default_principal.empty()) {
+        std::lock_guard<std::mutex> lock(task_principal_mutex_);
+        default_principal_ = options_.default_principal;
+    }
     auto codec = MakeWireCodec(
         options_.protocol_version.value_or(std::string(kLatestProtocolVersion)));
     std::shared_ptr<FilterPipeline> incoming = options_.incoming_filters;
@@ -1522,6 +1526,14 @@ McpServer::McpServer(
                     handler_->SendErrorResponse(req->id, error.Code(),
                         error.what(), std::nullopt, req->session_id);
                 }
+            },
+            [this](const JsonRpcMessage& message) {
+                const auto* req = AsRequest(message);
+                const std::string session = req && !req->session_id.empty()
+                    ? req->session_id : session_id_;
+                return ext::MiddlewareContext::FromMessage(message,
+                    AuthenticatedPrincipalFor(session).value_or(""),
+                    handler_->NegotiatedProtocolVersion(session));
             }));
         incoming = std::move(combined);
     }
