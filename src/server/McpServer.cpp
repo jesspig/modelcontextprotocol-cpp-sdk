@@ -441,10 +441,45 @@ namespace {
             std::move(data));
     }
 
+    McpError MissingSamplingToolsCapabilityError() {
+        JsonValue tools(JsonValue::object_tag);
+        JsonValue sampling(JsonValue::object_tag);
+        sampling[detail::kTools] = std::move(tools);
+        JsonValue required(JsonValue::object_tag);
+        required[detail::kSampling] = std::move(sampling);
+        JsonValue data(JsonValue::object_tag);
+        data[detail::kRequiredCapabilities] = std::move(required);
+        return McpError(McpErrorCode::MissingRequiredClientCapability,
+            "Missing required client capability: sampling.tools",
+            std::move(data));
+    }
+
+    bool SamplingToolsDeclared(
+        const std::shared_ptr<const ClientCapabilities>& stored,
+        const std::optional<ClientCapabilities>& per_request)
+    {
+        if (stored && stored->sampling && stored->sampling->tools) return true;
+        if (per_request && per_request->sampling && per_request->sampling->tools) return true;
+        return false;
+    }
+
     bool RequiresSamplingInput(const CallToolResult& result) {
         if (!result.input_required) return false;
         for (const auto& entry : result.input_required->input_requests) {
             if (entry.second.method == methods::kCreateMessage) return true;
+        }
+        return false;
+    }
+
+    bool RequiresSamplingToolsInput(const CallToolResult& result) {
+        if (!result.input_required) return false;
+        for (const auto& entry : result.input_required->input_requests) {
+            if (entry.second.method != methods::kCreateMessage) continue;
+            try {
+                auto params = DeserializeCreateMessageRequestParams(entry.second.params);
+                if (params.tools || params.tool_choice) return true;
+            } catch (...) {
+            }
         }
         return false;
     }
@@ -3421,6 +3456,12 @@ void McpServer::HandleCallTool(
                         std::make_exception_ptr(MissingSamplingCapabilityError()));
                     return;
                 }
+                if (RequiresSamplingToolsInput(first_result)
+                    && !SamplingToolsDeclared(GetClientCapabilities(req.session_id), per_request_caps)) {
+                    promise.set_exception(
+                        std::make_exception_ptr(MissingSamplingToolsCapabilityError()));
+                    return;
+                }
                 auto result = std::move(first_result);
                 if (options_.request_state_key) {
                     JsonValue payload =
@@ -3710,6 +3751,12 @@ void McpServer::HandleCallTool(
                 && !SamplingDeclared(stored_caps, per_request_caps)) {
                 captured_promise->set_exception(
                     std::make_exception_ptr(MissingSamplingCapabilityError()));
+                return;
+            }
+            if (modern_era && RequiresSamplingToolsInput(sync_result)
+                && !SamplingToolsDeclared(stored_caps, per_request_caps)) {
+                captured_promise->set_exception(
+                    std::make_exception_ptr(MissingSamplingToolsCapabilityError()));
                 return;
             }
             try {

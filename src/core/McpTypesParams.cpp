@@ -204,6 +204,9 @@ JsonValue SerializeCreateMessageRequestParams(const CreateMessageRequestParams& 
     obj["maxTokens"] = JsonValue(v.max_tokens);
     detail::SerializeOptional(obj, detail::kStopReason, v.stop_reason);
     detail::SerializeOptional(obj, "modelPreference", v.model_preference);
+    detail::SerializeOptional(obj, detail::kTools, v.tools);
+    detail::SerializeOptional(obj, "toolChoice", v.tool_choice);
+    detail::SerializeOptional(obj, "includeContext", v.include_context);
     return obj;
 }
 
@@ -223,6 +226,9 @@ CreateMessageRequestParams DeserializeCreateMessageRequestParams(const JsonValue
     v.max_tokens = max_tokens_val.GetInt();
     detail::DeserializeOptional(j, detail::kStopReason, v.stop_reason);
     detail::DeserializeOptional(j, "modelPreference", v.model_preference);
+    detail::DeserializeOptional(j, detail::kTools, v.tools);
+    detail::DeserializeOptional(j, "toolChoice", v.tool_choice);
+    detail::DeserializeOptional(j, "includeContext", v.include_context);
     return v;
 }
 

@@ -692,6 +692,97 @@ TEST(McpClientTest, MrtrFulfillsSamplingEmbeddedRequest) {
     server_handler->Close();
 }
 
+TEST(McpClientTest, SamplingToolsRequiresDeclaredClientCapability) {
+    auto make_meta = [](bool with_tools) {
+        RequestMeta meta;
+        ClientCapabilities caps;
+        caps.sampling = SamplingCapability{};
+        if (with_tools) caps.sampling->tools = SamplingToolsCapability{};
+        meta.client_capabilities = std::move(caps);
+        return meta;
+    };
+    auto make_params = [] {
+        CreateMessageRequestParams params;
+        SamplingMessage msg;
+        msg.role = "user";
+        TextContent content;
+        content.text = "Look up the capital";
+        msg.content = std::move(content);
+        params.messages.push_back(std::move(msg));
+        params.max_tokens = 16;
+        params.tools =
+            JsonValue::Parse(R"([{"name":"lookup","inputSchema":{"type":"object"}}])");
+        params.tool_choice = JsonValue::Parse(R"({"mode":"auto"})");
+        return SerializeCreateMessageRequestParams(params);
+    };
+
+    auto first = InMemoryTransport::CreatePair();
+    auto first_server = std::make_shared<McpSessionHandler>(
+        std::move(first.server), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    first_server->Start();
+    std::atomic<int> calls{0};
+    ClientOptions no_tools_opts;
+    no_tools_opts.connect_mode = ConnectMode::Pin;
+    no_tools_opts.pin_protocol_version = std::string(kLegacyProtocolVersion);
+    no_tools_opts.sampling_handler = [&calls](const CreateMessageRequestParams&) {
+        calls.fetch_add(1);
+        return CreateMessageResult{};
+    };
+    auto no_tools = McpClient::Create(std::move(first.client), no_tools_opts);
+
+    auto rejected = first_server->SendRequest(methods::kCreateMessage, make_params(),
+        make_meta(false), std::chrono::seconds(5)).get();
+    EXPECT_TRUE(no_tools_opts.sampling_handler.has_value());
+    ASSERT_TRUE(rejected.Contains("code"));
+    EXPECT_EQ(rejected["code"].GetInt(),
+              static_cast<int64_t>(McpErrorCode::MissingRequiredClientCapability));
+    auto* data = rejected.Find("data");
+    EXPECT_NE(data, nullptr);
+    auto* required = data ? data->Find("requiredCapabilities") : nullptr;
+    ASSERT_NE(required, nullptr);
+    auto* sampling = required->Find("sampling");
+    ASSERT_NE(sampling, nullptr);
+    ASSERT_NE(sampling->Find("tools"), nullptr);
+    EXPECT_TRUE(sampling->Find("tools")->IsObject());
+    EXPECT_EQ(calls.load(), 0);
+
+    no_tools->Close();
+    first_server->Close();
+
+    auto second = InMemoryTransport::CreatePair();
+    auto second_server = std::make_shared<McpSessionHandler>(
+        std::move(second.server), MakeWireCodec(std::string(kLegacyProtocolVersion)));
+    second_server->Start();
+    ClientOptions tools_opts;
+    tools_opts.connect_mode = ConnectMode::Pin;
+    tools_opts.pin_protocol_version = std::string(kLegacyProtocolVersion);
+    tools_opts.capabilities = ClientCapabilities{};
+    tools_opts.capabilities->sampling = SamplingCapability{};
+    tools_opts.capabilities->sampling->tools = SamplingToolsCapability{};
+    tools_opts.sampling_handler = [&calls](const CreateMessageRequestParams& params) {
+        calls.fetch_add(1);
+        EXPECT_TRUE(params.tools.has_value());
+        EXPECT_TRUE(params.tool_choice.has_value());
+        CreateMessageResult r;
+        r.role = "assistant";
+        r.model = "test-model";
+        TextContent c;
+        c.text = "Paris";
+        r.content = std::move(c);
+        return r;
+    };
+    auto with_tools = McpClient::Create(std::move(second.client), tools_opts);
+
+    auto accepted = second_server->SendRequest(methods::kCreateMessage, make_params(),
+        make_meta(true), std::chrono::seconds(5)).get();
+    ASSERT_FALSE(accepted.Contains("code"));
+    EXPECT_EQ(accepted["role"].GetString(), "assistant");
+    EXPECT_EQ(calls.load(), 1);
+
+    with_tools->Close();
+    second_server->Close();
+}
+
 TEST(McpClientTest, MrtrFulfillsRootsEmbeddedRequest) {
     auto pair = InMemoryTransport::CreatePair();
     auto server_handler = std::make_shared<McpSessionHandler>(

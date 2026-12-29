@@ -22,7 +22,11 @@ struct PromptsCapability {
     std::optional<bool> list_changed;
 };
 
-struct SamplingCapability {};
+struct SamplingToolsCapability {};
+
+struct SamplingCapability {
+    std::optional<SamplingToolsCapability> tools;
+};
 
 struct RootsCapability {
     std::optional<bool> list_changed;
