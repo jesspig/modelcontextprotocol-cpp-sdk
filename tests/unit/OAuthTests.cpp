@@ -3,6 +3,7 @@
 #include <mcp/ErrorCodes.hpp>
 #include <mcp/Log.hpp>
 #include <mcp/client/auth/OAuthClientProvider.hpp>
+#include <mcp/client/auth/OAuthFlowClient.hpp>
 #include <mcp/client/auth/TokenCache.hpp>
 #include <mcp/detail/Base64Url.hpp>
 #include <mcp/ext/DPoP.hpp>
@@ -3573,6 +3574,21 @@ TEST(OAuthTest, DcrDeclaresRefreshTokenGrantWhenOfflineAccessRequested) {
     auto default_body = run(std::nullopt);
     EXPECT_EQ(default_body.find("\"grant_types\""), std::string::npos);
     server.Stop();
+}
+
+TEST(OAuthTest, FlowClientAuthorizationHeaderIncludesScheme) {
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    TokenContainer token;
+    token.access_token = "preloaded_token";
+    token.expires_at = 4102444800000;
+    cache->StoreTokens(token);
+
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::ExistingToken;
+    options.token_cache = cache;
+    OAuthFlowClient client(options);
+
+    EXPECT_EQ(client.GetAuthorizationHeader(), "Bearer preloaded_token");
 }
 
 

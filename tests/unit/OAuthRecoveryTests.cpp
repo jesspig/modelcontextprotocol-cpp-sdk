@@ -1,8 +1,12 @@
 #include "TestServerUtil.hpp"
 
+#include <mcp/ProtocolVersion.hpp>
+#include <mcp/client/McpClient.hpp>
 #include <mcp/client/auth/OAuthClientProvider.hpp>
 #include <mcp/client/auth/OAuthFlowClient.hpp>
 #include <mcp/http/HttpServer.hpp>
+#include <mcp/server/McpServer.hpp>
+#include <mcp/transport/InMemoryTransport.hpp>
 
 #include <gtest/gtest.h>
 
@@ -298,6 +302,120 @@ TEST(OAuthRecoveryTest, BatteriesIncludedClientDelegatesChallengeRecovery) {
         as.Challenge("error=\"invalid_token\""));
     EXPECT_EQ(outcome.action, OAuthRecoveryAction::Refreshed);
     EXPECT_EQ(client.GetAccessToken(), "recovered-token");
+    EXPECT_EQ(as.token_requests.load(), 1);
+    as.server.Stop();
+}
+
+TEST(OAuthRecoveryTest, McpClientChallengeHandlerReturnsSchemeQualifiedHeader) {
+    RecoveryAs as(19650);
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreTokens(MakeToken("expired-token", "old-refresh", 1, {"a"}));
+    OAuthFlowOptions flow_options;
+    flow_options.kind = OAuthFlowKind::ExistingToken;
+    flow_options.server_url = as.issuer;
+    flow_options.client_id = "recovery-client";
+    flow_options.token_cache = cache;
+    auto flow = std::make_shared<OAuthFlowClient>(flow_options);
+
+    ClientOptions client_options;
+    client_options.oauth_flow_client = flow;
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions server_options;
+    server_options.protocol_version = std::string(kLatestProtocolVersion);
+    auto server = McpServer::Create(std::move(pair.server), server_options);
+    auto client = McpClient::Create(std::move(pair.client), client_options);
+
+    const auto header = client->MakeAuthChallengeHandler()(
+        as.Challenge("error=\"invalid_token\""));
+    EXPECT_EQ(header, "Bearer recovered-token");
+    EXPECT_EQ(flow->GetAuthorizationHeader(), "Bearer recovered-token");
+    EXPECT_EQ(as.token_requests.load(), 1);
+
+    client->Close();
+    server->Close();
+    as.server.Stop();
+}
+
+TEST(OAuthRecoveryTest, McpClientChallengeHandlerPreservesInsufficientScopeFlow) {
+    RecoveryAs as(19660);
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreTokens(MakeToken("valid-token", "valid-refresh",
+        4102444800000, {"a"}));
+    std::string state;
+    std::string auth_url;
+    OAuthFlowOptions flow_options;
+    flow_options.kind = OAuthFlowKind::ExistingToken;
+    flow_options.server_url = as.issuer;
+    flow_options.client_id = "recovery-client";
+    flow_options.scopes = {"a"};
+    flow_options.redirect_uri = "http://127.0.0.1/callback";
+    flow_options.token_cache = cache;
+    flow_options.authorization_redirect_handler =
+        [&state, &auth_url](std::string_view url) {
+            state = CapturedState(url);
+            auth_url = std::string(url);
+        };
+    flow_options.authorization_code_callback =
+        [&state]() -> std::optional<AuthorizationCodeResult> {
+            return AuthorizationCodeResult{"code-1", state, std::nullopt,
+                std::nullopt};
+        };
+    auto flow = std::make_shared<OAuthFlowClient>(flow_options);
+
+    ClientOptions client_options;
+    client_options.oauth_flow_client = flow;
+    auto pair = InMemoryTransport::CreatePair();
+    ServerOptions server_options;
+    server_options.protocol_version = std::string(kLatestProtocolVersion);
+    auto server = McpServer::Create(std::move(pair.server), server_options);
+    auto client = McpClient::Create(std::move(pair.client), client_options);
+
+    const auto header = client->MakeAuthChallengeHandler()(
+        as.Challenge("error=\"insufficient_scope\", scope=\"a b\""));
+    EXPECT_EQ(header, "Bearer stepped-up-token");
+    EXPECT_EQ(as.code_requests.load(), 1);
+    EXPECT_NE(auth_url.find("scope=a+b"), std::string::npos);
+
+    client->Close();
+    server->Close();
+    as.server.Stop();
+}
+
+TEST(OAuthRecoveryTest, UppercaseResourceMetadataParamIsAccepted) {
+    RecoveryAs as(19670);
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreTokens(MakeToken("expired-token", "old-refresh", 1, {"a"}));
+    OAuthClientProvider provider(MakeOptions(as, cache));
+    const auto challenge = "Bearer error=\"invalid_token\", RESOURCE_METADATA=\""
+        + as.prm_url + "\"";
+
+    EXPECT_TRUE(provider.HandleAuthChallenge(challenge));
+    const auto outcome = provider.RecoverFromChallenge(401, challenge);
+    EXPECT_EQ(outcome.action, OAuthRecoveryAction::Refreshed);
+    EXPECT_EQ(outcome.access_token, "recovered-token");
+    EXPECT_EQ(as.token_requests.load(), 1);
+    as.server.Stop();
+}
+
+TEST(OAuthRecoveryTest, ConcurrentAccessTokenRefreshUpdatesFollowerRecoveryAction) {
+    RecoveryAs as(19680);
+    as.refresh_delay_ms.store(120);
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    cache->StoreTokens(MakeToken("expired-token", "old-refresh", 1, {"a"}));
+    OAuthClientProvider provider(MakeOptions(as, cache));
+
+    std::string leader_token;
+    std::thread leader([&provider, &leader_token] {
+        leader_token = provider.GetAccessToken();
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto outcome = provider.RecoverFromChallenge(401,
+        as.Challenge("error=\"invalid_token\""));
+    leader.join();
+
+    EXPECT_EQ(leader_token, "recovered-token");
+    EXPECT_EQ(outcome.action, OAuthRecoveryAction::Refreshed);
+    EXPECT_EQ(outcome.access_token, "recovered-token");
     EXPECT_EQ(as.token_requests.load(), 1);
     as.server.Stop();
 }

@@ -138,6 +138,16 @@ std::string OAuthFlowClient::GetAccessToken() {
     return cached->access_token;
 }
 
+std::string OAuthFlowClient::GetAuthorizationHeader() const {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (provider_) return provider_->GetAuthorizationHeader();
+    }
+    const auto cached = cache_->GetTokens();
+    if (!cached || cached->access_token.empty()) return {};
+    return "Bearer " + cached->access_token;
+}
+
 bool OAuthFlowClient::RefreshTokens() {
     return EnsureProvider().RefreshTokens();
 }

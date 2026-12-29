@@ -190,6 +190,8 @@ TEST(ParallelWiringTest, ClientEventsAndOAuthModernEntryWiring) {
     EXPECT_EQ(outcome.action, expected.action);
     EXPECT_TRUE(outcome.access_token.empty());
     EXPECT_TRUE(client->MakeAuthChallengeHandler()("Bearer").empty());
+    EXPECT_TRUE(client->MakeAuthChallengeHandler()(
+        "Bearer error=\"insufficient_scope\", scope=\"a\"").empty());
 
     client->Close();
     second_server->Close();

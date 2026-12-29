@@ -503,7 +503,11 @@ OAuthClientProvider::~OAuthClientProvider() = default;
 bool OAuthClientProvider::Authenticate() {
     auto after_wait = [this] { return IsAuthenticated(); };
     return RunSingleFlight<bool>(refresh_mutex_, refresh_cv_, refresh_in_flight_,
-        refresh_owner_, [this] { return AuthenticateUncoalesced(); },
+        refresh_owner_, [this] {
+            const bool ok = AuthenticateUncoalesced();
+            if (ok) last_recovery_action_.store(OAuthRecoveryAction::Reauthorized);
+            return ok;
+        },
         after_wait, after_wait);
 }
 
@@ -1179,7 +1183,11 @@ bool OAuthClientProvider::RefreshTokens() {
     auto after_wait = [this] { return IsAuthenticated(); };
     return RunSingleFlight<bool>(refresh_mutex_, refresh_cv_, refresh_in_flight_,
         refresh_owner_,
-        [this] { return RefreshTokensInternal() == RefreshOutcome::Refreshed; },
+        [this] {
+            const bool ok = RefreshTokensInternal() == RefreshOutcome::Refreshed;
+            if (ok) last_recovery_action_.store(OAuthRecoveryAction::Refreshed);
+            return ok;
+        },
         after_wait, after_wait);
 }
 
@@ -1270,6 +1278,7 @@ std::string OAuthClientProvider::GetAccessToken() {
                 throw McpError(McpErrorCode::InternalError,
                     "OAuth token refresh failed");
             }
+            last_recovery_action_.store(OAuthRecoveryAction::Refreshed);
             return read_token();
         },
         read_token, read_token);
@@ -1469,19 +1478,15 @@ bool OAuthClientProvider::StepUpAuthorization(
     return StartAuthorizationFlow();
 }
 
+namespace { std::string QuotedChallengeParam(std::string_view header, std::string_view key); }
+
 bool OAuthClientProvider::HandleAuthChallenge(std::string_view www_authenticate) {
     try {
         ValidateClientId();
         if (www_authenticate.size() > 4096) return false;
         auto header = std::string(www_authenticate);
-        auto pos = header.find("resource_metadata=");
-        if (pos == std::string::npos) return false;
-        pos = header.find('"', pos);
-        if (pos == std::string::npos) return false;
-        auto end = header.find('"', pos + 1);
-        if (end == std::string::npos || end == pos + 1 || end - pos - 1 > 2048)
-            return false;
-        auto metadata_url = header.substr(pos + 1, end - pos - 1);
+        const auto metadata_url = QuotedChallengeParam(header, "resource_metadata");
+        if (metadata_url.empty() || metadata_url.size() > 2048) return false;
         if (!IsSecureEndpointUrl(metadata_url)) return false;
 
         auto resp = HttpGetUrl(metadata_url, network_policy_);
