@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: true
-          fetch-depth: 2
+          fetch-depth: 0
 
       - uses: actions/setup-node@v6
         with:
@@ -63,7 +63,14 @@ jobs:
               exit 1
           fi
           OLD_BASELINE="$(mktemp)"
-          git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          if git cat-file -e "${BASE_REF}":"${BASELINE}" 2>/dev/null; then
+              git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          elif git cat-file -e "${BASE_REF}":"${CONFORMANCE_BASELINE}" 2>/dev/null; then
+              git show "${BASE_REF}":"${CONFORMANCE_BASELINE}" > "${OLD_BASELINE}"
+          else
+              echo "Error: baseline missing in base ref ${BASE_REF}" >&2
+              exit 1
+          fi
           bash scripts/run-conformance.sh baseline-check "${OLD_BASELINE}" "${BASELINE}"
 
       - name: Run official conformance suite (server)
@@ -153,7 +160,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: true
-          fetch-depth: 2
+          fetch-depth: 0
 
       - uses: actions/setup-node@v6
         with:
@@ -193,7 +200,14 @@ jobs:
               exit 1
           fi
           OLD_BASELINE="$(mktemp)"
-          git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          if git cat-file -e "${BASE_REF}":"${BASELINE}" 2>/dev/null; then
+              git show "${BASE_REF}":"${BASELINE}" > "${OLD_BASELINE}"
+          elif git cat-file -e "${BASE_REF}":"${CONFORMANCE_BASELINE}" 2>/dev/null; then
+              git show "${BASE_REF}":"${CONFORMANCE_BASELINE}" > "${OLD_BASELINE}"
+          else
+              echo "Error: baseline missing in base ref ${BASE_REF}" >&2
+              exit 1
+          fi
           bash scripts/run-conformance.sh baseline-check "${OLD_BASELINE}" "${BASELINE}"
 
       - name: Run official conformance suite (client)
