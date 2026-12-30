@@ -560,6 +560,7 @@ void WebhookRetryQueue::Start(std::function<bool(const WebhookRetryItem&)> deliv
         std::lock_guard<std::mutex> lock(mutex_);
         deliver_ = std::move(deliver);
         stop_ = false;
+        worker_done_ = false;
     }
     worker_ = std::thread([this] { WorkerLoop(); });
 }
@@ -624,7 +625,12 @@ void WebhookRetryQueue::Close() {
         stop_ = true;
     }
     cv_.notify_all();
+    const bool self_join = worker_.joinable() &&
+                           worker_.get_id() == std::this_thread::get_id();
     detail::JoinThreadSafely(worker_);
+    if (self_join) return;
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait(lock, [this] { return worker_done_; });
 }
 
 size_t WebhookRetryQueue::Size() const {
@@ -654,7 +660,7 @@ void WebhookRetryQueue::WorkerLoop() {
                 }
                 return false;
             });
-            if (stop_) return;
+            if (stop_) break;
             const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             auto best = items_.end();
@@ -674,6 +680,11 @@ void WebhookRetryQueue::WorkerLoop() {
                 std::chrono::system_clock::now().time_since_epoch()).count();
             (void)RecordFailure(item, now_ms);
         }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        worker_done_ = true;
+        cv_.notify_all();
     }
 }
 
