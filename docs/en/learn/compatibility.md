@@ -27,6 +27,12 @@ This page is the deprecation registry required by the compatibility constitution
 - **0.3.13 adds no deprecation and deletes nothing on expiry**; no old API was silently removed for cleanup. `tests/compat/expected_breaks.txt` is byte-for-byte identical to 0.3.12, with entries only decreasing.
 - The itemized review is in `.handoff/evidence/T-24/deprecation-review.txt`; migration comparisons are in the [0.3.13 migration notes](/en/migration/0.3.13).
 
+## 0.3.14 review
+
+- Every `[[deprecated]]` attribute in the public headers was checked against the seven entries above: `ResourceNotFound` (`since 0.3.11, removed in 0.4.0`, replaced by `InvalidParams`) has not expired and retains its implementation, and the six protocol- or earlier-version-driven deprecations retain their implementations and replacements verbatim.
+- **0.3.14 adds no deprecation and deletes nothing on expiry**; no old API was silently removed. `tests/compat/expected_breaks.txt` is byte-for-byte identical to 0.3.13 (SHA256 `F97418A82F52EE6ACBD58005B13E0A212BA89CB5498AB7FC3A944DE029BE82ED`), with no added entries.
+- The migration comparison is in the [0.3.14 release notes](/en/migration/0.3.14).
+
 ## Expiry checks
 
 Before a release, verify item by item: every expiry version has been removed, this page and `docs/{zh,en}/migration/` agree, and `mcp-compat-smoke` still passes; a release must not ship while any check fails.

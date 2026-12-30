@@ -96,7 +96,7 @@ resource: tests/conformance/baseline-2026-07-28.yaml
 
 本轮 `tasks-*` 10 个扩展场景仍有 26 项失败（referee 判 expected，不计 core MUST）；`--suite all --force` 额外披露 pending `server-sse-polling` 0/0（fixture 未覆盖，不写基线）。schema 侧：ext-tasks v2 固定快照 22/22 正反例通过；官方 JSON Schema Test Suite `e2a68a15...` 405 组 / 1300 例 / 142 跳过 / 2 失败（设计性 fail-closed，与上节 T-09 终态一致）。结论：**核心官方 MUST 场景四腿均无失败（除 9 项 OpenSSL 环境限制），ST-05 发布门达成**；未把失败重新标为不支持、未扩大基线。
 
-该轮（T-21）测试计数为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021），仅作历史对照；当前测试基线为静态 **1379** 用例 / **6843** 断言、**31** 个 gtest 目标（Windows `ctest -N` 注册 **1360**，差 19 为条件编译与环境门用例），逐目标分布见 [/tests.md](/tests.md)。conformance 结果为 T-21 四 leg 实测；当前三份 per-leg 基线（`baseline.yaml` / `baseline-2025-11-25.yaml` / `baseline-2026-07-28.yaml`）均为 0 条目，详见 [/tests.md](/tests.md)。
+该轮（T-21）测试计数为静态 **1032** 用例 / **4887** 断言、18 目标（Windows `ctest -N` 注册 1021），仅作历史对照；当前测试基线为静态 **1401** 用例 / **6941** 断言、**31** 个 gtest 目标（Windows `ctest -N` 注册 **1382**，差 19 为条件编译与环境门用例），逐目标分布见 [/tests.md](/tests.md)。conformance 结果为 T-21 四 leg 实测；当前三份 per-leg 基线（`baseline.yaml` / `baseline-2025-11-25.yaml` / `baseline-2026-07-28.yaml`）均为 0 条目，详见 [/tests.md](/tests.md)。
 
 ## A-T2 auth 进展（fixture 真实流联调）
 
@@ -152,7 +152,7 @@ CI 另改 per-leg 基线映射：`.github/workflows/conformance.yml` 的 server/
 
 
 
-C++ 0.3.13 现状以 2026-12-29 实测的 `cmake --preset debug`、`cmake --build --preset debug`、`ctest --preset debug --output-on-failure`（OpenSSL 4.1.1 启用下 **1360/1360**，`ctest -N` Total Tests: **1360**，静态 1379 / 6843 断言）为当前基准，替代上文 2026-11-18 历史版本快照；对齐前 45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照；剩余缺口（服务端采样工具循环属应用层职责、TS v2 拆包与其余五席互操作 BLOCKED、授权服务器三场景无 AS fixture、Windows clang-cl 缺 libFuzzer 运行库；本机 OpenSSL 4.1.1 已启用且 client modern 469/0 全绿，TLS/DPoP/ES256 已本地验收）见 [/tests.md](/tests.md) 与 [cross-sdk-interop.md](cross-sdk-interop.md)，不据此宣称零缺口全量对齐。SEP-2663 任务创建为服务端决定的 `tools/call` 异步化，并不存在 `tasks/create` 线协议方法（referee `@modelcontextprotocol/conformance@0.2.0` 全包无该字符串），此前记为「未落地的 tasks/create 线协议方法」属误记，现已澄清。
+C++ 0.3.14 现状以 2026-12-30 的 `cmake --preset debug`、`cmake --build --preset debug`、`ctest --test-dir build/debug -N`（OpenSSL 4.1.1 启用下 Total Tests: **1382**，静态 1401 例 / 6941 断言，差 19 项条件编译与环境门）为当前基准，替代上文 2026-11-18 历史版本快照；对齐前 45 项 Final SEP 逐条差异、兼容分类 A/B/C 与承接任务见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-01/gap-matrix.md`。本页历史技术对等结论保留作对照；剩余缺口（服务端采样工具循环属应用层职责、TS v2 拆包与其余五席互操作 BLOCKED、授权服务器三场景无 AS fixture、Windows clang-cl 缺 libFuzzer 运行库；本机 OpenSSL 4.1.1 已启用且 client modern 469/0 全绿，TLS/DPoP/ES256 已本地验收）见 [/tests.md](/tests.md) 与 [cross-sdk-interop.md](cross-sdk-interop.md)，不据此宣称零缺口全量对齐。SEP-2663 任务创建为服务端决定的 `tools/call` 异步化，并不存在 `tasks/create` 线协议方法（referee `@modelcontextprotocol/conformance@0.2.0` 全包无该字符串），此前记为「未落地的 tasks/create 线协议方法」属误记，现已澄清。
 
 
 ## T-23 七席版本刷新与互操作矩阵（2026-12-28）

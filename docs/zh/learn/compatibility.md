@@ -27,6 +27,12 @@
 - **0.3.13 没有新增弃用项，也没有到期删除项**；没有为了「清理」而静默删除旧 API。`tests/compat/expected_breaks.txt` 与 0.3.12 逐字一致，条目只减不增。
 - 逐项核对记录见 `.handoff/evidence/T-24/deprecation-review.txt`，迁移对照见 [0.3.13 迁移说明](/zh/migration/0.3.13)。
 
+## 0.3.14 核验
+
+- 本轮逐条核对公共头文件的 `[[deprecated]]` 属性：上表 7 条登记与属性逐字一致，`ResourceNotFound`（`since 0.3.11, removed in 0.4.0`，替代 `InvalidParams`）尚未到期且实现保留；六条随协议或早期版本的弃用实现与替代写法均保留。
+- **0.3.14 没有新增弃用项，也没有到期删除项**；没有为了「清理」而静默删除旧 API。`tests/compat/expected_breaks.txt` 与 0.3.13 逐字一致（SHA256 `F97418A82F52EE6ACBD58005B13E0A212BA89CB5498AB7FC3A944DE029BE82ED`），条目只减不增。
+- 迁移对照见 [0.3.14 发布说明](/zh/migration/0.3.14)。
+
 ## 到期检查
 
 发版前逐条核对：到期版本是否已删除、本页与 `docs/{zh,en}/migration/` 是否同步、`mcp-compat-smoke` 是否仍通过；任何一项不满足都不得发版。

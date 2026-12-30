@@ -1,5 +1,7 @@
 # 更新摘要
 
+- 2026-12-30 — 0.3.14 版本号与发布文档收口（分支 `release/0.3.14`）：`kSdkVersion` 提升为 **0.3.14**，新增中英 `/migration/0.3.14` 发布说明并接入侧栏、README 与安装页，同步弃用登记、协议版本页、AGENTS.md 与 wiki 版本及实测口径（31 目标 / 注册 1382 / 静态 1401 / 6941 断言）；`expected_breaks.txt` 与 0.3.13 逐字一致，全量 ctest 1382/1382 与文档门禁全绿；未打 tag、未 push、未发布，远端 CI 未运行。详见 [/changelog/2026-12-30-log.md](/changelog/2026-12-30-log.md)。
+
 - 2026-12-29 — 综合审查 18 条 finding 修复（分支 `feature/review-findings-remediation`）：关闭 CR-01～CR-18，涵盖挑战恢复与 webhook/Events/中间件/OAuth/DPoP/扩展冻结安全加固及 conformance fail-closed 门禁，新增 18 条回归测试与脚本门禁复现，本地全量 ctest 1381/1381（1 Skipped），B 类行为收紧见中英 `/migration/0.3.13`；仅本地验证，远端 CI 未运行。详见 [/changelog/2026-12-29-log.md](/changelog/2026-12-29-log.md)。
 
 - 2026-12-29 — 修复内置 P-256 倍点校验并完成 OpenSSL 4.1.1 本地验收（分支 `p256-doubling-key-validation`）：安装 OpenSSL 4.1.1 后暴露 `DPoP generated key failed validation`，定位 `P256.hpp` `DoublePoint` 的 `M` 系数多乘 2（既有 `d=1` 固定测试密钥未覆盖非零倍点）；修正并新增 8 组随机密钥守护；OpenSSL 启用下全量 ctest 1360/1360、server modern 197/0、client modern 469/0（9 项 ES256/DPoP 全绿），同步刷新全仓计数与 wiki。详见 [/changelog/2026-12-29-log.md](/changelog/2026-12-29-log.md)。
@@ -11,5 +13,3 @@
 - 2026-12-29 — SEP-1577 采样工具消息平衡校验（分支 `sampling-tool-message-balance`）：新增 `ValidateSamplingToolMessageBalance` 并接入客户端采样处理器与 MRTR 请求构造，仅含工具内容块时校验 assistant/user 工具调用与结果平衡，违规抛 `InvalidParams`；新增 2 例守护、定向 9/9，同步中英类型参考页与 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)。详见 [/changelog/2026-12-29-log.md](/changelog/2026-12-29-log.md)。
 
 - 2026-12-29 — SEP-1577 采样工具内容块与内容数组（分支 `sampling-tool-content-blocks`）：按 2026-07-28 schema 补 `ToolUseContent`/`ToolResultContent` 与 `ContentVariant` 追加扩展，`SamplingMessage`/`CreateMessageResult` 补 `contents` 数组与 MRTR 应答支持，A 类单块线格式不变；新增 2 例守护、定向 7/7，同步中英类型参考页与 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)。详见 [/changelog/2026-12-29-log.md](/changelog/2026-12-29-log.md)。
-
-- 2026-12-29 — SEP-1577 采样工具参数与 `sampling.tools` 能力门（分支 `sampling-with-tools-params`）：`CreateMessageRequestParams` 补 `tools`/`toolChoice`/`includeContext`，`SamplingCapability` 补 `tools`，客户端与服务端 MRTR 双路径按 `sampling.tools` 返回 `-32021`，A 类默认零行为变化；新增 5 例守护、定向 5/5，同步中英类型参考页与 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)。详见 [/changelog/2026-12-29-log.md](/changelog/2026-12-29-log.md)。
