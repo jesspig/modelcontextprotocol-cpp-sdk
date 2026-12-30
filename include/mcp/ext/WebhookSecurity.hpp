@@ -140,6 +140,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     bool stop_{false};
+    bool worker_done_{true};
     size_t dropped_{0};
 };
 

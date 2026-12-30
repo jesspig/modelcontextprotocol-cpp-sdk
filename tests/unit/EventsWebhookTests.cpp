@@ -10,6 +10,7 @@
 #include <chrono>
 #include <future>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace mcp;
@@ -254,6 +255,27 @@ TEST(WebhookSecurityTest, RetryQueueBoundsAttemptsAndCloseSelfJoinSafe) {
     EXPECT_EQ(invoked_future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
     EXPECT_TRUE(closed.load());
     worker_queue.Close();
+}
+
+TEST(WebhookSecurityTest, RetryQueueCloseWaitsForSelfJoinWorkerExit) {
+    for (int i = 0; i < 30; ++i) {
+        WebhookRetryQueue queue;
+        std::promise<void> entered;
+        auto entered_future = entered.get_future();
+        queue.Start([&](const WebhookRetryItem&) {
+            queue.Close();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            entered.set_value();
+            return true;
+        });
+        WebhookRetryItem item;
+        item.webhook_id = "msg_self_join_exit";
+        item.created_ms = 1000;
+        item.next_attempt_ms = 1000;
+        ASSERT_TRUE(queue.Enqueue(item, 1000));
+        EXPECT_EQ(entered_future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+        queue.Close();
+    }
 }
 
 TEST(EventsClientExtensionTest, BuildsAllRequestParams) {
