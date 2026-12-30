@@ -232,6 +232,7 @@ struct SubscriptionsAcknowledgedNotificationParams {
 struct SamplingMessage {
     std::string role;
     ContentVariant content;
+    std::optional<std::vector<ContentVariant>> contents;
 };
 
 struct CreateMessageRequestParams {
@@ -239,6 +240,9 @@ struct CreateMessageRequestParams {
     int64_t max_tokens;
     std::optional<std::string> stop_reason;
     std::optional<std::string> model_preference;
+    std::optional<JsonValue> tools;
+    std::optional<JsonValue> tool_choice;
+    std::optional<std::string> include_context;
 };
 
 struct ListRootsRequestParams {};
@@ -379,6 +383,7 @@ std::optional<InputRequests> ExtractInputRequests(const JsonValue& result);
 struct CreateMessageResult : Result {
     std::string role;
     ContentVariant content;
+    std::optional<std::vector<ContentVariant>> contents;
     std::string model;
     std::optional<std::string> stop_reason;
 };
@@ -685,6 +690,7 @@ JsonValue SerializeSamplingMessage(const SamplingMessage& v);
 SamplingMessage DeserializeSamplingMessage(const JsonValue& j);
 JsonValue SerializeCreateMessageRequestParams(const CreateMessageRequestParams& v);
 CreateMessageRequestParams DeserializeCreateMessageRequestParams(const JsonValue& j);
+void ValidateSamplingToolMessageBalance(const CreateMessageRequestParams& params);
 JsonValue SerializeCreateMessageResult(const CreateMessageResult& v);
 
 JsonValue SerializeRoot(const Root& v);

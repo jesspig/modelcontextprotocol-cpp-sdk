@@ -229,8 +229,12 @@ add_library(mcp-client STATIC)
 target_sources(mcp-client PRIVATE
     src/client/McpClient.cpp
     src/client/SkillVerify.cpp
+    src/client/SkillsDirectory.cpp
     src/client/auth/OAuthClientProvider.cpp
-    src/client/FileTokenCache.cpp)
+    src/client/FileTokenCache.cpp
+    src/client/auth/FileOAuthStore.cpp
+    src/client/auth/OAuthFlowClient.cpp
+    src/client/auth/Wif.cpp)
 target_link_libraries(mcp-client PUBLIC mcp-protocol mcp-ext)
 target_link_libraries(mcp-client PRIVATE
     $<BUILD_INTERFACE:ryml>
@@ -269,6 +273,15 @@ target_sources(mcp-ext PRIVATE
     src/ext/DPoP.cpp
     src/ext/ServerCard.cpp
     src/ext/ServerCardClient.cpp
+    src/ext/EventsServer.cpp
+    src/ext/EventsClient.cpp
+    src/ext/WebhookSecurity.cpp
+    src/ext/ExtensionRegistry.cpp
+    src/ext/Middleware.cpp
+    src/ext/TasksExtension.cpp
+    src/ext/AppsExtension.cpp
+    src/ext/ServerCardRegistry.cpp
+    src/ext/TriggersExtension.cpp
     src/ext/Triggers.cpp)
 target_link_libraries(mcp-ext PUBLIC mcp-core mcp-transport)
 mcp_setup_library(mcp-ext)

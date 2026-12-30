@@ -277,6 +277,53 @@ TEST(McpTypesTest, ClientCapabilitiesRoundTrip) {
     EXPECT_TRUE(caps2.elicitation.has_value());
 }
 
+TEST(McpTypesTest, ClientCapabilitiesSamplingToolsRoundTrip) {
+    ClientCapabilities caps;
+    caps.sampling = SamplingCapability{};
+    caps.sampling->tools = SamplingToolsCapability{};
+
+    auto jv = SerializeClientCapabilities(caps);
+    auto* sampling = jv.Find("sampling");
+    ASSERT_NE(sampling, nullptr);
+    auto* tools = sampling->Find("tools");
+    ASSERT_NE(tools, nullptr);
+    EXPECT_TRUE(tools->IsObject());
+
+    auto caps2 = DeserializeClientCapabilities(jv);
+    ASSERT_TRUE(caps2.sampling.has_value());
+    ASSERT_TRUE(caps2.sampling->tools.has_value());
+}
+
+TEST(McpTypesTest, CreateMessageRequestParamsSamplingToolsRoundTrip) {
+    CreateMessageRequestParams params;
+    params.max_tokens = 128;
+    params.tools = JsonValue::Parse(R"([{"name":"lookup","inputSchema":{"type":"object"}}])");
+    params.tool_choice = JsonValue::Parse(R"({"mode":"required"})");
+    params.include_context = "none";
+
+    auto jv = SerializeCreateMessageRequestParams(params);
+    ASSERT_NE(jv.Find("tools"), nullptr);
+    EXPECT_TRUE(jv.Find("tools")->IsArray());
+    ASSERT_NE(jv.Find("toolChoice"), nullptr);
+    EXPECT_EQ((*jv.Find("toolChoice"))["mode"].GetString(), "required");
+    ASSERT_NE(jv.Find("includeContext"), nullptr);
+    EXPECT_EQ(jv.Find("includeContext")->GetString(), "none");
+
+    auto p2 = DeserializeCreateMessageRequestParams(jv);
+    ASSERT_TRUE(p2.tools.has_value());
+    ASSERT_TRUE(p2.tool_choice.has_value());
+    ASSERT_TRUE(p2.include_context.has_value());
+    EXPECT_EQ(*p2.include_context, "none");
+    EXPECT_EQ(SerializeCreateMessageRequestParams(p2).Dump(), jv.Dump());
+
+    CreateMessageRequestParams minimal;
+    minimal.max_tokens = 16;
+    auto bare = SerializeCreateMessageRequestParams(minimal);
+    EXPECT_FALSE(bare.Contains("tools"));
+    EXPECT_FALSE(bare.Contains("toolChoice"));
+    EXPECT_FALSE(bare.Contains("includeContext"));
+}
+
 TEST(McpTypesTest, CapabilitiesRejectNonObject) {
     auto expect_deserialize_failed = [](auto&& deserialize) {
         try {
@@ -1622,4 +1669,209 @@ TEST(McpTypesTest, FileRefOffsetNarrowingRejectsInvalidValues) {
         EXPECT_EQ(e.Code(), McpErrorCode::DeserializeFailed);
     }
     EXPECT_TRUE(length_type_rejected);
+}
+
+TEST(McpTypesTest, ToolUseAndToolResultContentRoundTrip) {
+    ToolUseContent use;
+    use.id = "call_1";
+    use.name = "lookup";
+    use.input = JsonValue::Parse(R"({"query":"capital"})");
+    JsonValue use_json = SerializeContentVariant(use);
+    EXPECT_EQ(use_json["type"].GetString(), "tool_use");
+    EXPECT_EQ(use_json["id"].GetString(), "call_1");
+    EXPECT_EQ(use_json["name"].GetString(), "lookup");
+    auto use_variant = DeserializeContentVariant(use_json);
+    auto* use2 = std::get_if<ToolUseContent>(&use_variant);
+    ASSERT_NE(use2, nullptr);
+    EXPECT_EQ(use2->id, "call_1");
+    EXPECT_EQ(use2->name, "lookup");
+    EXPECT_EQ(use2->input.Dump(), use.input.Dump());
+
+    ToolResultContent result;
+    result.tool_use_id = "call_1";
+    TextContent text;
+    text.text = "Paris";
+    result.content.push_back(std::move(text));
+    result.is_error = false;
+    result.structured_content = JsonValue::Parse(R"({"capital":"Paris"})");
+    JsonValue result_json = SerializeContentVariant(result);
+    EXPECT_EQ(result_json["type"].GetString(), "tool_result");
+    EXPECT_EQ(result_json["toolUseId"].GetString(), "call_1");
+    ASSERT_TRUE(result_json["content"].IsArray());
+    auto result_variant = DeserializeContentVariant(result_json);
+    auto* result2 = std::get_if<ToolResultContent>(&result_variant);
+    ASSERT_NE(result2, nullptr);
+    EXPECT_EQ(result2->tool_use_id, "call_1");
+    ASSERT_EQ(result2->content.size(), 1u);
+    auto* inner = std::get_if<TextContent>(&result2->content[0]);
+    ASSERT_NE(inner, nullptr);
+    EXPECT_EQ(inner->text, "Paris");
+    ASSERT_TRUE(result2->is_error.has_value());
+    EXPECT_FALSE(*result2->is_error);
+    ASSERT_TRUE(result2->structured_content.has_value());
+    EXPECT_EQ(result2->structured_content->Dump(), result.structured_content->Dump());
+
+    bool rejected = false;
+    try {
+        (void)DeserializeContentVariant(
+            JsonValue::Parse(R"({"type":"tool_use","id":"x","name":"y","input":[]})"));
+    } catch (const McpError& e) {
+        rejected = true;
+        EXPECT_EQ(e.Code(), McpErrorCode::DeserializeFailed);
+    }
+    EXPECT_TRUE(rejected);
+    rejected = false;
+    try {
+        (void)DeserializeContentVariant(
+            JsonValue::Parse(R"({"type":"tool_result","toolUseId":"x","content":{}})"));
+    } catch (const McpError& e) {
+        rejected = true;
+        EXPECT_EQ(e.Code(), McpErrorCode::DeserializeFailed);
+    }
+    EXPECT_TRUE(rejected);
+}
+
+TEST(McpTypesTest, SamplingContentArrayRoundTrip) {
+    ToolUseContent use;
+    use.id = "call_1";
+    use.name = "lookup";
+    use.input = JsonValue(JsonValue::object_tag);
+    TextContent text;
+    text.text = "thinking";
+
+    SamplingMessage msg;
+    msg.role = "assistant";
+    msg.content = use;
+    msg.contents = std::vector<ContentVariant>{text, use};
+    JsonValue msg_json = SerializeSamplingMessage(msg);
+    ASSERT_TRUE(msg_json["content"].IsArray());
+    ASSERT_EQ(msg_json["content"].GetArray().size(), 2u);
+    EXPECT_EQ(msg_json["content"].GetArray()[0]["type"].GetString(), "text");
+    EXPECT_EQ(msg_json["content"].GetArray()[1]["type"].GetString(), "tool_use");
+    auto msg2 = DeserializeSamplingMessage(msg_json);
+    ASSERT_TRUE(msg2.contents.has_value());
+    ASSERT_EQ(msg2.contents->size(), 2u);
+    auto* first = std::get_if<TextContent>(&msg2.content);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->text, "thinking");
+
+    SamplingMessage single;
+    single.role = "user";
+    single.content = text;
+    auto single_json = SerializeSamplingMessage(single);
+    EXPECT_TRUE(single_json["content"].IsObject());
+    auto single2 = DeserializeSamplingMessage(single_json);
+    EXPECT_FALSE(single2.contents.has_value());
+
+    ToolResultContent tool_result;
+    tool_result.tool_use_id = "call_1";
+    tool_result.content.push_back(text);
+    CreateMessageResult result;
+    result.role = "assistant";
+    result.model = "test-model";
+    result.content = use;
+    result.contents = std::vector<ContentVariant>{use, tool_result};
+    JsonValue result_json = SerializeCreateMessageResult(result);
+    ASSERT_TRUE(result_json["content"].IsArray());
+    ASSERT_EQ(result_json["content"].GetArray().size(), 2u);
+    EXPECT_EQ(result_json["content"].GetArray()[1]["type"].GetString(), "tool_result");
+    JsonValue ir_json = MakeInputResponseFromCreateMessageResult(result);
+    ASSERT_TRUE(ir_json["content"].IsArray());
+    EXPECT_EQ(ir_json["content"].Dump(), result_json["content"].Dump());
+
+    CreateMessageResult single_result;
+    single_result.role = "assistant";
+    single_result.model = "test-model";
+    single_result.content = text;
+    EXPECT_TRUE(SerializeCreateMessageResult(single_result)["content"].IsObject());
+    EXPECT_TRUE(MakeInputResponseFromCreateMessageResult(single_result)["content"].IsObject());
+}
+
+TEST(McpTypesTest, SamplingToolMessageBalance) {
+    auto make_use = [](const std::string& id) {
+        ToolUseContent use;
+        use.id = id;
+        use.name = "lookup";
+        use.input = JsonValue(JsonValue::object_tag);
+        return use;
+    };
+    auto make_result = [](const std::string& id) {
+        ToolResultContent r;
+        r.tool_use_id = id;
+        TextContent t;
+        t.text = "ok";
+        r.content.push_back(std::move(t));
+        return r;
+    };
+    auto make_msg = [](const std::string& role, ContentVariant c) {
+        SamplingMessage m;
+        m.role = role;
+        m.content = std::move(c);
+        return m;
+    };
+    auto expect_invalid = [](const CreateMessageRequestParams& params) {
+        bool rejected = false;
+        try {
+            ValidateSamplingToolMessageBalance(params);
+        } catch (const McpError& e) {
+            rejected = true;
+            EXPECT_EQ(e.Code(), McpErrorCode::InvalidParams);
+        }
+        EXPECT_TRUE(rejected);
+    };
+
+    TextContent text;
+    text.text = "hello";
+    CreateMessageRequestParams legacy;
+    legacy.max_tokens = 16;
+    legacy.messages.push_back(make_msg("user", text));
+    legacy.messages.push_back(make_msg("assistant", text));
+    ValidateSamplingToolMessageBalance(legacy);
+
+    CreateMessageRequestParams balanced;
+    balanced.max_tokens = 16;
+    balanced.messages.push_back(make_msg("user", text));
+    balanced.messages.push_back(make_msg("assistant", make_use("c1")));
+    balanced.messages.push_back(make_msg("user", make_result("c1")));
+    ValidateSamplingToolMessageBalance(balanced);
+
+    CreateMessageRequestParams parallel;
+    parallel.max_tokens = 16;
+    SamplingMessage assistant;
+    assistant.role = "assistant";
+    assistant.contents = std::vector<ContentVariant>{make_use("c1"), make_use("c2")};
+    parallel.messages.push_back(std::move(assistant));
+    SamplingMessage user;
+    user.role = "user";
+    user.contents = std::vector<ContentVariant>{make_result("c1"), make_result("c2")};
+    parallel.messages.push_back(std::move(user));
+    ValidateSamplingToolMessageBalance(parallel);
+
+    CreateMessageRequestParams missing_result = balanced;
+    missing_result.messages.pop_back();
+    expect_invalid(missing_result);
+
+    CreateMessageRequestParams orphan_result;
+    orphan_result.max_tokens = 16;
+    orphan_result.messages.push_back(make_msg("user", make_result("c1")));
+    expect_invalid(orphan_result);
+
+    CreateMessageRequestParams mixed_result = balanced;
+    mixed_result.messages.back().contents =
+        std::vector<ContentVariant>{make_result("c1"), text};
+    expect_invalid(mixed_result);
+
+    CreateMessageRequestParams partial_parallel = parallel;
+    partial_parallel.messages.back().contents =
+        std::vector<ContentVariant>{make_result("c1")};
+    expect_invalid(partial_parallel);
+
+    CreateMessageRequestParams duplicate_use;
+    duplicate_use.max_tokens = 16;
+    SamplingMessage dup_assistant;
+    dup_assistant.role = "assistant";
+    dup_assistant.contents = std::vector<ContentVariant>{make_use("c1"), make_use("c1")};
+    duplicate_use.messages.push_back(std::move(dup_assistant));
+    duplicate_use.messages.push_back(make_msg("user", make_result("c1")));
+    expect_invalid(duplicate_use);
 }

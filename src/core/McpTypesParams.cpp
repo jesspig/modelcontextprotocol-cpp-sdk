@@ -4,6 +4,7 @@
 #include <detail/JsonFields.hpp>
 #include <detail/JsonSerializer.hpp>
 
+#include <algorithm>
 #include <string_view>
 
 namespace mcp {
@@ -183,14 +184,29 @@ ElicitRequestParams DeserializeElicitRequestParams(const JsonValue& j) {
 JsonValue SerializeSamplingMessage(const SamplingMessage& v) {
     JsonValue obj(JsonValue::object_tag);
     obj[detail::kRole] = JsonValue(v.role);
-    obj[detail::kContent] = SerializeContentVariant(v.content);
+    if (v.contents) {
+        JsonValue::Array arr;
+        for (const auto& c : *v.contents) arr.push_back(SerializeContentVariant(c));
+        obj[detail::kContent] = JsonValue(std::move(arr));
+    } else {
+        obj[detail::kContent] = SerializeContentVariant(v.content);
+    }
     return obj;
 }
 
 SamplingMessage DeserializeSamplingMessage(const JsonValue& j) {
     SamplingMessage v;
     v.role = j[detail::kRole].GetString();
-    v.content = DeserializeContentVariant(j[detail::kContent]);
+    const JsonValue& content = j[detail::kContent];
+    if (content.IsArray()) {
+        std::vector<ContentVariant> blocks;
+        for (const auto& c : content.GetArray())
+            blocks.push_back(DeserializeContentVariant(c));
+        if (!blocks.empty()) v.content = blocks.front();
+        v.contents = std::move(blocks);
+    } else {
+        v.content = DeserializeContentVariant(content);
+    }
     return v;
 }
 
@@ -204,6 +220,9 @@ JsonValue SerializeCreateMessageRequestParams(const CreateMessageRequestParams& 
     obj["maxTokens"] = JsonValue(v.max_tokens);
     detail::SerializeOptional(obj, detail::kStopReason, v.stop_reason);
     detail::SerializeOptional(obj, "modelPreference", v.model_preference);
+    detail::SerializeOptional(obj, detail::kTools, v.tools);
+    detail::SerializeOptional(obj, "toolChoice", v.tool_choice);
+    detail::SerializeOptional(obj, "includeContext", v.include_context);
     return obj;
 }
 
@@ -223,6 +242,9 @@ CreateMessageRequestParams DeserializeCreateMessageRequestParams(const JsonValue
     v.max_tokens = max_tokens_val.GetInt();
     detail::DeserializeOptional(j, detail::kStopReason, v.stop_reason);
     detail::DeserializeOptional(j, "modelPreference", v.model_preference);
+    detail::DeserializeOptional(j, detail::kTools, v.tools);
+    detail::DeserializeOptional(j, "toolChoice", v.tool_choice);
+    detail::DeserializeOptional(j, "includeContext", v.include_context);
     return v;
 }
 
@@ -260,7 +282,54 @@ InputRequest MakeInputRequestForElicitation(const ElicitRequestParams& params) {
     return request;
 }
 
+void ValidateSamplingToolMessageBalance(const CreateMessageRequestParams& params) {
+    std::vector<std::string> pending;
+    bool saw_tool_content = false;
+    for (const auto& msg : params.messages) {
+        std::vector<ContentVariant> blocks = msg.contents
+            ? *msg.contents : std::vector<ContentVariant>{msg.content};
+        bool has_result = false;
+        for (const auto& c : blocks) {
+            if (std::holds_alternative<ToolUseContent>(c) ||
+                std::holds_alternative<ToolResultContent>(c)) saw_tool_content = true;
+            if (std::holds_alternative<ToolResultContent>(c)) has_result = true;
+        }
+        if (has_result) {
+            for (const auto& c : blocks) {
+                if (!std::holds_alternative<ToolResultContent>(c))
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "SamplingMessage with ToolResultContent must not contain other content types");
+            }
+            if (blocks.size() != pending.size())
+                throw McpError(McpErrorCode::InvalidParams,
+                    "parallel ToolUseContent must be balanced in one user message");
+            for (const auto& c : blocks) {
+                const auto& id = std::get<ToolResultContent>(c).tool_use_id;
+                auto found = std::find(pending.begin(), pending.end(), id);
+                if (found == pending.end())
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "ToolResultContent has no matching ToolUseContent: " + id);
+                pending.erase(found);
+            }
+            continue;
+        }
+        if (msg.role != "assistant") continue;
+        for (const auto& c : blocks) {
+            auto* use = std::get_if<ToolUseContent>(&c);
+            if (!use) continue;
+            if (std::find(pending.begin(), pending.end(), use->id) != pending.end())
+                throw McpError(McpErrorCode::InvalidParams,
+                    "duplicate ToolUseContent id: " + use->id);
+            pending.push_back(use->id);
+        }
+    }
+    if (!saw_tool_content || pending.empty()) return;
+    throw McpError(McpErrorCode::InvalidParams,
+        "ToolUseContent has no matching ToolResultContent");
+}
+
 InputRequest MakeInputRequestForSampling(const CreateMessageRequestParams& params) {
+    ValidateSamplingToolMessageBalance(params);
     InputRequest request;
     request.method = std::string(methods::kCreateMessage);
     request.params = SerializeCreateMessageRequestParams(params);
@@ -284,7 +353,13 @@ JsonValue MakeInputResponseFromElicitResult(const ElicitResult& result) {
 JsonValue MakeInputResponseFromCreateMessageResult(const CreateMessageResult& result) {
     JsonValue obj(JsonValue::object_tag);
     obj[detail::kRole] = JsonValue(result.role);
-    obj[detail::kContent] = SerializeContentVariant(result.content);
+    if (result.contents) {
+        JsonValue::Array arr;
+        for (const auto& c : *result.contents) arr.push_back(SerializeContentVariant(c));
+        obj[detail::kContent] = JsonValue(std::move(arr));
+    } else {
+        obj[detail::kContent] = SerializeContentVariant(result.content);
+    }
     obj["model"] = JsonValue(result.model);
     detail::SerializeOptional(obj, detail::kStopReason, result.stop_reason);
     return obj;

@@ -1,7 +1,11 @@
 #include <detail/JsonFields.hpp>
 #include <detail/ResponseCache.hpp>
+#include <detail/SchemaValidation.hpp>
 #include <mcp/client/McpClient.hpp>
 #include <mcp/client/SkillVerify.hpp>
+#include <mcp/client/auth/OAuthFlowClient.hpp>
+#include <mcp/ext/ExtensionRegistry.hpp>
+#include <mcp/ext/Middleware.hpp>
 #include <mcp/McpError.hpp>
 #include <mcp/Log.hpp>
 #include <mcp/Transport.hpp>
@@ -626,9 +630,39 @@ McpClient::McpClient(
         }
     }
 
+    if (options_.events_options) {
+        events_extension_ = std::make_shared<ext::events::EventsClientExtension>(
+            *options_.events_options);
+    }
+    std::shared_ptr<FilterPipeline> incoming = options_.incoming_filters;
+    if (options_.middleware_chain) {
+        auto combined = std::make_shared<FilterPipeline>();
+        if (incoming) {
+            auto legacy = incoming;
+            combined->AddFilter(std::make_shared<MessageFilterFuncAdapter>(
+                [legacy](const JsonRpcMessage& msg, MessageFilterNext next) {
+                    legacy->Execute(msg, std::move(next));
+                }));
+        }
+        combined->AddFilter(ext::MakeMiddlewareFilter(options_.middleware_chain,
+            [this](const JsonRpcMessage& message, const McpError& error) {
+                if (const auto* req = AsRequest(message)) {
+                    handler_->SendErrorResponse(req->id, error.Code(),
+                        error.what(), std::nullopt, req->session_id);
+                }
+            },
+            [this](const JsonRpcMessage& message) {
+                const auto* req = AsRequest(message);
+                const std::string session = req ? req->session_id : std::string{};
+                return ext::MiddlewareContext::FromMessage(message,
+                    "",
+                    CurrentNegotiation()->negotiated_version);
+            }));
+        incoming = std::move(combined);
+    }
     auto codec = MakeWireCodec(std::string(kLatestProtocolVersion));
     handler_ = std::make_shared<McpSessionHandler>(
-        transport_, std::move(codec));
+        transport_, std::move(codec), std::move(incoming), options_.outgoing_filters);
     handler_->SetMaxTotalTimeout(options_.max_total_timeout);
     if (options_.span_handler) {
         handler_->SetSpanHandler(std::move(options_.span_handler));
@@ -725,6 +759,7 @@ void McpClient::Close() {
     std::lock_guard<std::mutex> lock(cache_auth_mutex_);
     response_cache_->ClearPrivate();
     last_cache_auth_context_.clear();
+    ClearEtag();
 }
 
 void McpClient::WireClientHandlers() {
@@ -771,7 +806,26 @@ void McpClient::WireClientHandlers() {
             }
             try {
                 auto result = (*elicitation_handler_)(params);
+                if (!result.action.empty() && result.action != "accept" &&
+                    result.action != "decline" && result.action != "cancel") {
+                    throw McpError(McpErrorCode::InvalidParams,
+                        "invalid elicitation action: " + result.action);
+                }
                 MaybeApplyElicitationDefaults(result, params, options_);
+                if (result.action == "accept" && params.requested_schema) {
+                    if (!result.content || !result.content->IsObject()) {
+                        throw McpError(McpErrorCode::InvalidParams,
+                            "elicitation content must be an object");
+                    }
+                    std::string schema_error;
+                    if (!detail::ValidateJsonSchema(*result.content,
+                            *params.requested_schema, schema_error,
+                            detail::SchemaMode::Modern2020)) {
+                        throw McpError(McpErrorCode::InvalidParams,
+                            "elicitation content does not match requestedSchema: " +
+                            schema_error);
+                    }
+                }
                 p.set_value(SerializeElicitResult(result));
             } catch (...) {
                 p.set_exception(std::current_exception());
@@ -779,18 +833,28 @@ void McpClient::WireClientHandlers() {
         });
 
     handler_->SetNotificationHandler(notifications::kToolListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kResourceListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kPromptListChanged,
-        [this](const JsonRpcNotification&) { response_cache_->Clear(); });
+        [this](const JsonRpcNotification&) {
+            response_cache_->Clear();
+            ClearEtag();
+        });
     handler_->SetNotificationHandler(notifications::kResourceUpdated,
         [this](const JsonRpcNotification& notif) {
             if (notif.params && notif.params->IsObject()) {
                 if (auto* uri = notif.params->Find(detail::kUri);
                     uri && uri->IsString()) {
-                    response_cache_->Invalidate(
-                        CacheKey(methods::kReadResource, uri->GetString()));
+                    const auto key = CacheKey(methods::kReadResource, uri->GetString());
+                    response_cache_->Invalidate(key);
+                    InvalidateEtagKey(key);
                 }
             }
         });
@@ -880,7 +944,24 @@ void McpClient::InstallSamplingHandler() {
             }
             CreateMessageRequestParams params;
             if (req.params) params = DeserializeCreateMessageRequestParams(*req.params);
+            if (params.tools || params.tool_choice) {
+                const auto& caps = options_.capabilities;
+                if (!caps || !caps->sampling || !caps->sampling->tools) {
+                    JsonValue sampling(JsonValue::object_tag);
+                    sampling[detail::kTools] = JsonValue(JsonValue::object_tag);
+                    JsonValue required(JsonValue::object_tag);
+                    required[detail::kSampling] = std::move(sampling);
+                    JsonValue data(JsonValue::object_tag);
+                    data[detail::kRequiredCapabilities] = std::move(required);
+                    p.set_exception(std::make_exception_ptr(
+                        McpError(McpErrorCode::MissingRequiredClientCapability,
+                            "Missing required client capability: sampling.tools",
+                            std::move(data))));
+                    return;
+                }
+            }
             try {
+                ValidateSamplingToolMessageBalance(params);
                 auto result = (*sampling_handler_)(params);
                 p.set_value(SerializeCreateMessageResult(result));
             } catch (...) {
@@ -1202,30 +1283,47 @@ std::string McpClient::CurrentCacheAuthContext() {
     return current;
 }
 
-std::optional<std::string> McpClient::GetStoredEtag(const std::string& key) {
+std::string McpClient::EtagKey(
+    std::string_view auth_context, std::string_view key)
+{
+    if (auth_context.empty()) return std::string(key);
+    std::string out(auth_context);
+    out.push_back(detail::kCacheAuthContextSeparator);
+    out.append(key);
+    return out;
+}
+
+std::optional<std::string> McpClient::GetStoredEtag(
+    const std::string& key, std::string_view auth_context)
+{
     if (!IsEtagCacheEnabled() || !options_.enable_etag_cache) return std::nullopt;
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    auto it = etag_entries_.find(key);
+    auto it = etag_entries_.find(EtagKey(auth_context, key));
     if (it == etag_entries_.end()) return std::nullopt;
     return it->second.etag;
 }
 
-std::optional<JsonValue> McpClient::GetStoredEtagBody(const std::string& key) {
+std::optional<JsonValue> McpClient::GetStoredEtagBody(
+    const std::string& key, std::string_view auth_context)
+{
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    auto it = etag_entries_.find(key);
+    auto it = etag_entries_.find(EtagKey(auth_context, key));
     if (it == etag_entries_.end()) return std::nullopt;
     return it->second.body;
 }
 
-void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result) {
+void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result,
+    std::string_view auth_context)
+{
     if (!IsEtagCacheEnabled() || !options_.enable_etag_cache) return;
     auto* et = result.Find(kEtagField);
     if (!et || !et->IsString() || et->GetString().empty()) return;
+    const auto qualified = EtagKey(auth_context, key);
     std::lock_guard<std::mutex> lk(etag_mutex_);
-    if (etag_entries_.find(key) == etag_entries_.end()) {
-        etag_order_.push_back(key);
+    if (etag_entries_.find(qualified) == etag_entries_.end()) {
+        etag_order_.push_back(qualified);
     }
-    etag_entries_[key] = EtagEntry{et->GetString(), result};
+    etag_entries_[qualified] = EtagEntry{et->GetString(), result};
     while (etag_entries_.size() > kMaxEtagEntries && !etag_order_.empty()) {
         auto oldest = etag_order_.front();
         etag_order_.pop_front();
@@ -1233,11 +1331,42 @@ void McpClient::StoreEtagBody(const std::string& key, const JsonValue& result) {
     }
 }
 
-void McpClient::MaybeAttachEtag(const std::string& key, RequestMeta& meta) {
-    auto etag = GetStoredEtag(key);
+void McpClient::MaybeAttachEtag(
+    const std::string& key, RequestMeta& meta, std::string_view auth_context)
+{
+    auto etag = GetStoredEtag(key, auth_context);
     if (!etag) return;
     if (!meta.extensions) meta.extensions = JsonValue(JsonValue::object_tag);
     (*meta.extensions)[kIfNoneMatchField] = JsonValue(*etag);
+}
+
+void McpClient::InvalidateEtagKey(std::string_view key) {
+    const std::string suffix =
+        std::string(1, detail::kCacheAuthContextSeparator) + std::string(key);
+    std::lock_guard<std::mutex> lk(etag_mutex_);
+    for (auto it = etag_entries_.begin(); it != etag_entries_.end();) {
+        const auto& stored = it->first;
+        if (stored == key ||
+            (stored.size() >= suffix.size() &&
+             stored.compare(stored.size() - suffix.size(),
+                 suffix.size(), suffix) == 0)) {
+            it = etag_entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    etag_order_.erase(
+        std::remove_if(etag_order_.begin(), etag_order_.end(),
+            [this](const std::string& k) {
+                return etag_entries_.find(k) == etag_entries_.end();
+            }),
+        etag_order_.end());
+}
+
+void McpClient::ClearEtag() {
+    std::lock_guard<std::mutex> lk(etag_mutex_);
+    etag_entries_.clear();
+    etag_order_.clear();
 }
 
 ListToolsResult McpClient::ListTools(
@@ -1251,13 +1380,13 @@ ListToolsResult McpClient::ListTools(
             key, std::nullopt, auth_context)) {
         return DeserializeListToolsResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListTools, "tools", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListToolsResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListToolsResult(result);
 }
@@ -1395,13 +1524,13 @@ ListResourcesResult McpClient::ListResources(
             key, std::nullopt, auth_context)) {
         return DeserializeListResourcesResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListResources, "resources", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListResourcesResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListResourcesResult(result);
 }
@@ -1433,13 +1562,13 @@ ListResourceTemplatesResult McpClient::ListResourceTemplates(
             key, std::nullopt, auth_context)) {
         return DeserializeListResourceTemplatesResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListResourceTemplates, "resourceTemplates", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListResourceTemplatesResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListResourceTemplatesResult(result);
 }
@@ -1485,14 +1614,14 @@ ReadResourceResult McpClient::ReadResource(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kReadResource, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeReadResourceResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeReadResourceResult(result_json);
 }
@@ -1526,13 +1655,13 @@ ListPromptsResult McpClient::ListPrompts(
             key, std::nullopt, auth_context)) {
         return DeserializeListPromptsResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListPrompts, "prompts", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeListPromptsResult(*cached);
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeListPromptsResult(result);
 }
@@ -1604,10 +1733,10 @@ SkillsListResult McpClient::ListSkills(
             key, std::nullopt, auth_context)) {
         return DeserializeSkillsListResult(*cached);
     }
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result = ListPages(*handler_, methods::kListSkills, "skills", meta, cursor);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeSkillsListResult(*cached);
     }
     if (auto* hint = result.Find(detail::kCacheHint); hint && hint->IsObject()) {
@@ -1619,7 +1748,7 @@ SkillsListResult McpClient::ListSkills(
                 result[detail::kCacheScope] = *scope;
         }
     }
-    StoreEtagBody(key, result);
+    StoreEtagBody(key, result, auth_context);
     CacheIfHinted(key, result, auth_context);
     return DeserializeSkillsListResult(result);
 }
@@ -1657,14 +1786,14 @@ SkillsGetResult McpClient::GetSkill(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kGetSkill, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeSkillsGetResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeSkillsGetResult(result_json);
 }
@@ -1709,14 +1838,14 @@ ReadDirectoryResult McpClient::ReadDirectory(
     auto timeout = options.read_timeout_ms
         ? std::chrono::milliseconds(*options.read_timeout_ms)
         : kDefaultRequestTimeout;
-    MaybeAttachEtag(key, meta);
+    MaybeAttachEtag(key, meta, auth_context);
     auto result_json = SendRequestWithMrtr(
         methods::kReadDirectory, std::move(req_json), meta, timeout);
     if (IsEtagCacheEnabled() && options_.enable_etag_cache &&IsNotModifiedResult(result_json)) {
-        if (auto cached = GetStoredEtagBody(key))
+        if (auto cached = GetStoredEtagBody(key, auth_context))
             return DeserializeReadDirectoryResult(*cached);
     }
-    StoreEtagBody(key, result_json);
+    StoreEtagBody(key, result_json, auth_context);
     if (mode != "bypass") CacheIfHinted(key, result_json, auth_context);
     return DeserializeReadDirectoryResult(result_json);
 }
@@ -2125,6 +2254,24 @@ std::future<JsonValue> McpClient::SendRequestRaw(
     auto effective_meta = HasExplicitRequestMeta(meta)
         ? meta
         : BuildClientMeta(options_, CurrentNegotiation()->negotiated_version);
+    if (options_.middleware_chain && options_.middleware_chain->Size() > 0) {
+        JsonRpcRequest outgoing;
+        outgoing.method = std::string(method);
+        outgoing.params = params;
+        outgoing.meta = SerializeRequestMeta(effective_meta);
+        const auto result = options_.middleware_chain->Run(
+            ext::MiddlewareContext::FromMessage(outgoing, {},
+                CurrentNegotiation()->negotiated_version));
+        const auto* edited = AsRequest(result.message);
+        if (!edited) {
+            throw McpError(McpErrorCode::HandlerError,
+                "client middleware replaced the outgoing request");
+        }
+        if (edited->meta && edited->meta->Dump() != outgoing.meta->Dump()) {
+            effective_meta = DeserializeRequestMeta(*edited->meta);
+        }
+        params = edited->params.value_or(JsonValue(JsonValue::object_tag));
+    }
     return handler_->SendRequest(method, std::move(params), effective_meta, timeout);
 }
 
@@ -2239,6 +2386,78 @@ void McpClient::SendRootsListChanged() {
             std::string(negotiated));
     }
     handler_->SendNotification(notifications::kRootsListChanged, {});
+}
+
+void McpClient::RequireEventsExtension() const {
+    if (!events_extension_) {
+        throw McpError(McpErrorCode::HandlerError, "events extension is not enabled");
+    }
+    if (!IsModernProtocol()) {
+        throw McpError(McpErrorCode::ProtocolViolation,
+            "events extension requires protocol version " +
+            std::string(kModernProtocolVersion));
+    }
+}
+
+std::shared_ptr<ext::events::EventsClientExtension> McpClient::GetEventsExtension() const {
+    return events_extension_;
+}
+
+std::shared_ptr<ext::ExtensionRegistry> McpClient::GetExtensionRegistry() const {
+    return options_.extension_registry;
+}
+
+JsonValue McpClient::ListEvents(const JsonValue& params) {
+    RequireEventsExtension();
+    JsonValue request_params = params.IsObject() ? params : JsonValue(JsonValue::object_tag);
+    return SendRequest(std::string(ext::events::kEventsList),
+        std::move(request_params)).get();
+}
+
+std::vector<JsonValue> McpClient::PollEvents(
+    std::string_view name, const JsonValue& arguments) {
+    RequireEventsExtension();
+    JsonValue params = events_extension_->BuildPollParams(name, arguments);
+    if (const auto cursor = events_extension_->CursorFor(name, arguments)) {
+        params["cursor"] = JsonValue(*cursor);
+    }
+    JsonValue result = SendRequest(std::string(ext::events::kEventsPoll),
+        std::move(params)).get();
+    return events_extension_->ApplyPollResult(name, arguments, result);
+}
+
+OAuthRecoveryOutcome McpClient::RecoverAuthChallenge(
+    int status_code, std::string_view www_authenticate) {
+    if (!options_.oauth_flow_client) {
+        throw McpError(McpErrorCode::HandlerError, "oauth flow client is not configured");
+    }
+    return options_.oauth_flow_client->RecoverFromChallenge(status_code, www_authenticate);
+}
+
+std::function<std::string(std::string_view)> McpClient::MakeAuthChallengeHandler() {
+    return [this](std::string_view www_authenticate) -> std::string {
+        try {
+            std::string lower;
+            lower.reserve(www_authenticate.size());
+            for (char c : www_authenticate) {
+                lower.push_back(c >= 'A' && c <= 'Z'
+                    ? static_cast<char>(c - 'A' + 'a') : c);
+            }
+            const int status_code =
+                lower.find("insufficient_scope") != std::string::npos ? 403 : 401;
+            const auto outcome = RecoverAuthChallenge(status_code, www_authenticate);
+            if (outcome.action == OAuthRecoveryAction::Rejected ||
+                outcome.action == OAuthRecoveryAction::Failed) {
+                return {};
+            }
+            auto header = options_.oauth_flow_client->GetAuthorizationHeader();
+            if (!header.empty()) return header;
+            return outcome.access_token.empty() ? std::string{}
+                : "Bearer " + outcome.access_token;
+        } catch (...) {
+            return {};
+        }
+    };
 }
 
 } // namespace mcp

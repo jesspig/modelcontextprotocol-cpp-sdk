@@ -7,6 +7,7 @@
 #include <mcp/transport/StreamableHttpClientTransport.hpp>
 #include <mcp/transport/detail/UrlSecurityPolicy.hpp>
 
+#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <map>
@@ -24,6 +25,7 @@ struct AuthorizationCodeResult {
     std::string code;
     std::string state;
     std::optional<std::string> iss;
+    std::optional<std::string> error;
 };
 
 struct OAuthClientOptions {
@@ -43,6 +45,7 @@ struct OAuthClientOptions {
     std::vector<std::string> allowed_authorization_server_origins;
     bool require_iss_when_advertised{true};
     bool require_pkce_metadata{true};
+    std::optional<bool> request_offline_access{std::nullopt};
     bool allow_legacy_metadata_fallback{false};
 
     std::function<void(std::string_view url)> authorization_redirect_handler;
@@ -53,6 +56,20 @@ struct OAuthClientOptions {
     std::vector<std::pair<std::string, std::uint16_t>> loopback_port_exceptions;
     std::shared_ptr<mcp::detail::net::IUrlSecurityResolver> dns_resolver;
     bool allow_cross_origin_redirect{false};
+};
+
+enum class OAuthRecoveryAction {
+    Refreshed,
+    Reauthorized,
+    StepUp,
+    Rejected,
+    Failed,
+};
+
+struct OAuthRecoveryOutcome {
+    OAuthRecoveryAction action{OAuthRecoveryAction::Failed};
+    std::string access_token;
+    std::vector<std::string> scopes;
 };
 
 class OAuthClientProvider {
@@ -88,6 +105,8 @@ public:
                                std::string_view htu,
                                std::optional<std::string_view> access_token = std::nullopt);
 
+    [[nodiscard]] std::optional<std::string> DPoPKeyThumbprint() const;
+
     void ApplyDPoPProofHeader(const HttpRequestHeaderContext& context,
                               std::map<std::string, std::string>& headers);
 
@@ -102,6 +121,9 @@ public:
     [[nodiscard]] bool StepUpAuthorization(const std::vector<std::string>& additional_scopes);
 
     [[nodiscard]] bool HandleAuthChallenge(std::string_view www_authenticate);
+
+    [[nodiscard]] OAuthRecoveryOutcome RecoverFromChallenge(
+        int status_code, std::string_view www_authenticate);
 
 private:
     enum class RefreshOutcome {
@@ -142,6 +164,10 @@ private:
 
     RefreshOutcome RefreshTokensInternal();
 
+    OAuthRecoveryOutcome RecoverFromChallengeUncoalesced(
+        int status_code, const std::string& www_authenticate,
+        bool insufficient_scope);
+
     bool ValidateTokenIssuer(const JsonValue& response) const;
 
     bool ValidateAuthorizationResponseIssuer(const std::optional<std::string>& iss) const;
@@ -177,6 +203,10 @@ private:
     std::vector<std::string> ResolveScopes() const;
 
     bool FetchClientMetadataDocument();
+
+    void EnsureDPoPKeyLocked();
+
+    [[nodiscard]] std::optional<std::string> EnsureDPoPKeyThumbprint();
 
     [[nodiscard]] static std::string DPoPNonceBucket(
         std::string_view url, std::string_view token_type);
@@ -223,6 +253,8 @@ private:
     std::condition_variable refresh_cv_;
     bool refresh_in_flight_ = false;
     std::thread::id refresh_owner_;
+    std::atomic<OAuthRecoveryAction> last_recovery_action_{
+        OAuthRecoveryAction::Rejected};
 };
 
 namespace pkce {

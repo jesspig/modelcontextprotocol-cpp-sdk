@@ -46,6 +46,8 @@ inline const std::unordered_set<std::string_view> k2026OnlyRequestMethods = {
     "subscriptions/listen",
     "tasks/get", "tasks/update", "tasks/cancel", "tasks/delete",
     "skills/list", "skills/get", "resources/directory/read",
+    "events/list", "events/poll", "events/stream",
+    "events/subscribe", "events/unsubscribe",
 };
 
 inline const std::unordered_set<std::string_view> kCommonNotifMethods = {
@@ -74,6 +76,9 @@ inline const std::unordered_set<std::string_view> k2025OnlyNotifMethods = {
 inline const std::unordered_set<std::string_view> k2026OnlyNotifMethods = {
     "notifications/subscriptions/acknowledged",
     "notifications/tasks",
+    "notifications/events/active", "notifications/events/event",
+    "notifications/events/heartbeat", "notifications/events/error",
+    "notifications/events/terminated", "notifications/events/list_changed",
 };
 
 inline std::unordered_set<std::string_view> MakeEraMethods(
@@ -239,7 +244,7 @@ public:
         }
         static const std::unordered_set<std::string_view> kListMethods = {
             "tools/list", "resources/list", "resources/templates/list",
-            "prompts/list", "skills/list",
+            "prompts/list", "skills/list", "server/extensions/list",
         };
         if (kListMethods.count(method) > 0) {
             auto* rt = raw.Find(detail::kResultType);

@@ -1,7 +1,7 @@
 ---
 type: Test Suite
 title: 测试体系
-description: 20 个测试目标（18 unit + integration/conformance；T-09 新增 mcp-schema-tests 由 18 增至 19，T-22 新增 mcp-stress-tests 由 19 增至 20），1271 个测试用例（静态 `TEST/TEST_F/TEST_P` 口径，googletest v1.18.0 子模块；Windows 本机 ctest 注册 1250——FileTokenCache 9 个 POSIX-only、TransportTests 2 个 TLS-only 与 4 个 POSIX stdio 环境用例、ProcessTests 3 个 POSIX-only、stdio 进程测试 2 个 POSIX-only、官方 Schema suite 1 个环境门用例条件排除；WSL2 Linux Release 注册 1266）；静态断言统计 6091；另有非 ctest 的 `mcp-compat-smoke` 兼容构建目标与五个 `mcp-fuzz-*` libFuzzer harness（`MCP_BUILD_FUZZ=ON`，不进默认 ctest）；保留 MCP_RUN_WITH_TIMEOUT 超时护栏（超时硬退出）与 CurrentTestName 辅助。
+description: 31 个 gtest 测试可执行目标（其中 20 个纳入根目录 Werror 清单；含 unit + integration/conformance），1401 个静态测试用例（`TEST/TEST_F/TEST_P` 口径，googletest v1.18.0 子模块），Windows 本机 ctest 注册 1382（差 19：FileTokenCache 9 个 POSIX-only、PosixStdioEnvTest 4 个、SpawnTest 3 个 POSIX-only、TransportTests 2 个 POSIX stdio、TlsSocketTest 2 个 TLS-only、官方 Schema suite 1 个环境门、DPoPReplay 1 个 OpenSSL-only）；静态断言统计 6941；另有非 ctest 的 `mcp-compat-smoke` 兼容构建目标与五个 `mcp-fuzz-*` libFuzzer harness（`MCP_BUILD_FUZZ=ON`，不进默认 ctest）；保留 MCP_RUN_WITH_TIMEOUT 超时护栏（超时硬退出）与 CurrentTestName 辅助。
 tags: [test, googletest, ctest, conformance, compat, fuzz, sanitizer]
 timestamp: 2026-11-25T19:14:24+08:00
 resource: tests/CMakeLists.txt
@@ -9,7 +9,7 @@ resource: tests/CMakeLists.txt
 
 # 测试体系
 
-全部测试经 `mcp_discover_tests()`（[cmake/McpDiscoverTests.cmake](../cmake/McpDiscoverTests.cmake)，对 CMake `gtest_discover_tests` 的薄封装，逐用例 `TIMEOUT 120`）逐用例注册进 ctest。用例数为**静态口径**：逐文件行首 `TEST(`/`TEST_F(`/`TEST_P(` 计数（`git grep -c -E '^[[:space:]]*(TEST|TEST_F|TEST_P)\('`，口径为 `tests/**/*.cpp`），现为 **1271**；断言数同为静态统计（`\b(EXPECT|ASSERT)_[A-Z0-9_]+` 宏 token 计数，口径 `tests/**/*.cpp`），现为 **6091**。837 → 905 增量来自审计修复批次（批次 1 data-codec/io-lifecycle/delivery 归并后注册 851；wire-era +14 → 865、server-core +15 → 880、auth-security +14 → 894；收口项 +6 → 注册 900，含新增 `ResponseCacheTests.cpp` 并入 `mcp-core-tests`），全量 `ctest --preset debug` **900/900 全绿**（Windows 本机）；其后 905 → 950（+45 用例、+347 断言）来自 2026 协议修复批次（T-01..T-13），`ctest -N` 注册同步 900 → 945，静态 950 与 Windows 注册 945 之差仍为 5 个条件编译用例（见下表注）；最终 T-15/T-17 传输修复再 +2 用例（950 → 952、`ctest -N` 注册 945 → 947，断言 4399 → 4419），listen 生命周期修复再 +2 用例（952 → 954、注册 947 → 949、断言 4419 → 4429，其中 `mcp-server-tests` 删 2 个 result 断言、`mcp-client-tests` +1 用例/+3 断言、`mcp-streamable-http-tests` +1 用例/+9 断言），条件编译差仍为 5。T-04 请求取消批次再 +8 用例（`mcp-wire-codec-tests` 中 `SessionHandlerTests` +4、`mcp-client-tests` +4）；T-05 请求会话上下文批次再 +8 用例（`mcp-server-tests` +3、`mcp-streamable-http-tests` 中 `SessionStoreTests` +5）；T-02 进程 API 批新增第 18 个目标 `mcp-process-tests`（14 用例 / 57 断言）；T-03 stdio 进程生命周期批再 +7 用例 / +24 断言（`mcp-transport-tests` 中 `TransportTest::Stdio*`：stderr 文件/回调、Pid、树终止、并发连接、POSIX shutdown timeout 与无僵尸回收；其中 2 个 POSIX-only）。CI/conformance 修复批再 +1 用例 / +10 断言（`mcp-server-tests` 的 `McpServerTest.LegacyElicitResolvesCapabilitiesForSingleStatefulSession`，覆盖单一 stateful 会话下 legacy elicitation 的能力与协商版本回退解析）。0.3.11 审查修复批（ST-01..ST-02 共 9 条分支）后，静态 **1030** 用例 / **4873** 断言、Windows 注册 **1019**，全量 `ctest --preset debug` **1019/1019 全绿**（261.88s）；新增覆盖回调异常守卫、取消不污染出站、会话键隔离、响应队列上限、HTTP 停止/超时/SSE 帧完整/头部预算/重复头、socket 两级关闭、TLS IP SAN、CLOEXEC、SSE CRLF 分帧与长流、任务 TTL 与终态守卫、机密客户端认证、错误码弃用映射、缓存提示按会话、listen 幂等与上限、类型与等值语义、事件存储常数时间追加、`[[nodiscard]]` 与断言。任务存储压缩修复批再 +2 用例 / +11 断言（`mcp-task-store-tests` 24 → 26 / 188 → 199：跨平台阈值压缩与 Windows 打开句柄注入），当前静态 **1032** 用例 / **4887** 断言、Windows 注册 **1021**；同批按实测校正 `mcp-wire-codec-tests` 断言行 443 → 446（历史统计漏记 3 条，非本轮新增）。0.3.12 对齐批再 +16 用例 / +74 断言：`mcp-oauth-tests` +5 / +19（legacy fallback 三路径、默认值、provider 透传）、`mcp-client-tests` +8 / +48（Skills 读取 6 例、订阅关闭取消与 Pin 赋值 2 例）、`mcp-core-tests` +3 / +7（`-32042` elicitation 解析）；当前静态 **1048** 用例 / **4961** 断言、Windows 注册 **1037**，全量 `ctest --preset debug` **1037/1037 全绿**（389.11s）。T-09 新增 `mcp-schema-tests` 目标（18 → 19）+5 用例、T-14 JSON-RPC 严格入口与出站管线 +13 用例、T-15 存储加固 +18 用例（中间损坏备份/原子重建、末行截断原子重写、cursor 一致/超前/落后/缺失/未落盘、trim 与 Clear 后重启、多进程并发、`uint64` 溢出、原子写五阶段失败注入）；截至 T-20 本轮实测静态 **1263** 用例 / **6051** 断言、Windows 注册 **1242**（`ctest --test-dir build/debug -N`），全量 `ctest --preset debug` **1242/1242**（1 个符号链接权限用例 Skipped、1 个官方 Schema suite 用例按设计需环境变量启用），详见 `.handoff/evidence/T-20/`。
+全部测试经 `mcp_discover_tests()`（[cmake/McpDiscoverTests.cmake](../cmake/McpDiscoverTests.cmake)，对 CMake `gtest_discover_tests` 的薄封装，逐用例 `TIMEOUT 120`）逐用例注册进 ctest。用例数为**静态口径**：逐文件行首 `TEST(`/`TEST_F(`/`TEST_P(` 计数（`git grep -c -E '^[[:space:]]*(TEST|TEST_F|TEST_P)\('`，口径为 `tests/**/*.cpp`），现为 **1401**；断言数同为静态统计（`\b(EXPECT|ASSERT)_[A-Z0-9_]+` 宏 token 计数，口径 `tests/**/*.cpp`），现为 **6941**。837 → 905 增量来自审计修复批次（批次 1 data-codec/io-lifecycle/delivery 归并后注册 851；wire-era +14 → 865、server-core +15 → 880、auth-security +14 → 894；收口项 +6 → 注册 900，含新增 `ResponseCacheTests.cpp` 并入 `mcp-core-tests`），全量 `ctest --preset debug` **900/900 全绿**（Windows 本机）；其后 905 → 950（+45 用例、+347 断言）来自 2026 协议修复批次（T-01..T-13），`ctest -N` 注册同步 900 → 945，静态 950 与 Windows 注册 945 之差仍为 5 个条件编译用例（见下表注）；最终 T-15/T-17 传输修复再 +2 用例（950 → 952、`ctest -N` 注册 945 → 947，断言 4399 → 4419），listen 生命周期修复再 +2 用例（952 → 954、注册 947 → 949、断言 4419 → 4429，其中 `mcp-server-tests` 删 2 个 result 断言、`mcp-client-tests` +1 用例/+3 断言、`mcp-streamable-http-tests` +1 用例/+9 断言），条件编译差仍为 5。T-04 请求取消批次再 +8 用例（`mcp-wire-codec-tests` 中 `SessionHandlerTests` +4、`mcp-client-tests` +4）；T-05 请求会话上下文批次再 +8 用例（`mcp-server-tests` +3、`mcp-streamable-http-tests` 中 `SessionStoreTests` +5）；T-02 进程 API 批新增第 18 个目标 `mcp-process-tests`（14 用例 / 57 断言）；T-03 stdio 进程生命周期批再 +7 用例 / +24 断言（`mcp-transport-tests` 中 `TransportTest::Stdio*`：stderr 文件/回调、Pid、树终止、并发连接、POSIX shutdown timeout 与无僵尸回收；其中 2 个 POSIX-only）。CI/conformance 修复批再 +1 用例 / +10 断言（`mcp-server-tests` 的 `McpServerTest.LegacyElicitResolvesCapabilitiesForSingleStatefulSession`，覆盖单一 stateful 会话下 legacy elicitation 的能力与协商版本回退解析）。0.3.11 审查修复批（ST-01..ST-02 共 9 条分支）后，静态 **1030** 用例 / **4873** 断言、Windows 注册 **1019**，全量 `ctest --preset debug` **1019/1019 全绿**（261.88s）；新增覆盖回调异常守卫、取消不污染出站、会话键隔离、响应队列上限、HTTP 停止/超时/SSE 帧完整/头部预算/重复头、socket 两级关闭、TLS IP SAN、CLOEXEC、SSE CRLF 分帧与长流、任务 TTL 与终态守卫、机密客户端认证、错误码弃用映射、缓存提示按会话、listen 幂等与上限、类型与等值语义、事件存储常数时间追加、`[[nodiscard]]` 与断言。任务存储压缩修复批再 +2 用例 / +11 断言（`mcp-task-store-tests` 24 → 26 / 188 → 199：跨平台阈值压缩与 Windows 打开句柄注入），当前静态 **1032** 用例 / **4887** 断言、Windows 注册 **1021**；同批按实测校正 `mcp-wire-codec-tests` 断言行 443 → 446（历史统计漏记 3 条，非本轮新增）。0.3.12 对齐批再 +16 用例 / +74 断言：`mcp-oauth-tests` +5 / +19（legacy fallback 三路径、默认值、provider 透传）、`mcp-client-tests` +8 / +48（Skills 读取 6 例、订阅关闭取消与 Pin 赋值 2 例）、`mcp-core-tests` +3 / +7（`-32042` elicitation 解析）；当前静态 **1048** 用例 / **4961** 断言、Windows 注册 **1037**，全量 `ctest --preset debug` **1037/1037 全绿**（389.11s）。T-09 新增 `mcp-schema-tests` 目标（18 → 19）+5 用例、T-14 JSON-RPC 严格入口与出站管线 +13 用例、T-15 存储加固 +18 用例（中间损坏备份/原子重建、末行截断原子重写、cursor 一致/超前/落后/缺失/未落盘、trim 与 Clear 后重启、多进程并发、`uint64` 溢出、原子写五阶段失败注入）；截至 T-20 本轮实测静态 **1263** 用例 / **6051** 断言、Windows 注册 **1242**（`ctest --test-dir build/debug -N`），全量 `ctest --preset debug` **1242/1242**（1 个符号链接权限用例 Skipped、1 个官方 Schema suite 用例按设计需环境变量启用），详见 `.handoff/evidence/T-20/`。
 
 T-20 全量回归收口（2026-11-25，WT-RELEASE / `b10afe0`）：按 `TEMP`/`TMP` 隔离到工作树 `.tmp` 实跑 `cmake --preset debug`、`cmake --build --preset debug`、`ctest --preset debug --output-on-failure`，退出码均为 0，注册 **1242/1242** 通过（316.83s），唯一 Skipped 为本机符号链接权限前置不满足的 `SkillSafetyTest.LocalPathRejectsAbsoluteTraversalAndSymlinkEscape`；`ctest -N` 注册数与静态 1263 宏之差 21 已逐项归因（见上表注）。对 7 个历史不稳定用例用既有 `mcp_bind_ports` 资源锁重复三轮均 7/7 通过，未延长超时；`FileTaskStoreTest.CreateTask` 单独复跑与其压缩/原子写守护用例一并复验通过。覆盖矩阵与命令退出码见 `.handoff/evidence/T-20/`。本轮未新增用例、未放宽断言、未改失败基线。
 
@@ -23,33 +23,83 @@ T-22 fuzz、sanitizer、压力与性能（2026-11-25，WT-RELEASE / `b3f7946` �
 
 T-24 文档与兼容门禁（2026-11-25，WT-RELEASE / `98f7988`）：新增中英 0.3.13 迁移说明（在线文档 `/zh/migration/0.3.13`、`/en/migration/0.3.13`）及可编译片段 `docs/snippets/migration-0.3.13.cpp`；`mcp-docs-snippets` 语法检查 20 个片段退出码 0，`check-parity` 62 页成对/标题差异 0，`check-api-symbols` 未命中 0。`mcp-compat-smoke` 在 Windows clang-cl 档退出码 0：baseline 翻译单元编译、12 个已知破坏全部按预期失败、运行时检查通过；WSL2 clang++ 21.1.8 交叉编译档 12 个探针同样按预期失败（本机 WSL2 未安装 g++，不能声称 GCC 档实跑）。`expected_breaks.txt` 与 0.3.12 逐字一致（SHA256 `F97418A82F52EE6ACBD58005B13E0A212BA89CB5498AB7FC3A944DE029BE82ED`，新增/删除/修改均为 0）。上表测试目标与用例数未被本任务改动；D-07/OQ-06 并发 p99 0.291 → 0.390 ms（+34%）与本机无 OpenSSL 的 9 项环境限制在迁移页如实披露，未改写为达标。证据见 `.handoff/evidence/T-24/`。
 
+2026-12-28 官方基线对齐收口（T-24..T-29，本分支 `feature/official-baseline-alignment`）：统一接线 Events、类型化中间件、公开扩展注册表与 OAuth 现代化入口（A 类默认空操作），新增 `ParallelWiringTests`、`OAuthFlowClientTest.LegacyFallbackEndpointsCompleteAuthorizationFlow` 与 `WireCodecTest.EventsMethodsAreGatedTo2026Era`；修复旧版 OAuth 端点回退的 PKCE S256 声明、skills fixture 协议模式与 Unity OFF 暴露的 `SpanHookTest.ValidTraceContextPairsOnClientAndServer` 异步 span 配对竞态（新增有界轮询 `WaitForSpanPairing`）。T-25 实测 31 个 gtest 测试可执行目标（20 个 Werror 清单目标）、静态 **1367** 用例 / **6731** 断言、Windows clang-cl 注册 **1345**（1 项既有 Skipped），debug Unity ON/OFF 与 release LTO 三配置全量 ctest 均 1345/1345 通过；`MCP_WITH_OPENSSL=ON` 因本机无 OpenSSL 仅验证 configure 失败门禁。T-26 `mcp-transport-bench` body 吞吐 809.659 MB/s、header p50 0.583 ms，`mcp-stress-tests` 7/7，`mcp-compat-smoke` 12 条已知破坏逐项通过且 `expected_breaks.txt` 与上一版逐字一致；Windows clang-cl 下 libFuzzer 运行库缺失，`mcp-fuzz-*` 未在本机执行（CI hardening.yml 在 ubuntu-24.04 + clang 运行）。T-27 新增 `unity-off (werror)` 与 conformance `extensions` CI job 及 Tier 1 100% 零基线门禁，`docs.yml` 仍仅 `master` 触发。conformance v0.2.0 四腿与扩展腿汇总见 `evidence/T-24/scenario-comparison.md`、`evidence/T-29/`。仅本地验证，远端 CI 未运行。
+
+2026-12-29 复验（Windows clang-cl，重定向 `TMP`/`TEMP` 至 `build/debug/mcp-tmp`）：全量 `ctest --preset debug --output-on-failure` **1356/1356**（278.94s，退出码 0，含 1 项既有 Skipped；未启用 OpenSSL 档）；静态 **1378** 用例 / **6842** 断言 token，31 个 gtest 目标，Windows 注册 **1356**（差 22 项条件编译与环境门用例，与上节一致）。2026-12-29 后续安装 OpenSSL 4.1.1 并修复内置 P-256 倍点校验后，启用 OpenSSL 档实测 **1360/1360**（301.10s，静态 **1379** / **6843**，注册 **1360**，差 19）；conformance `@modelcontextprotocol/conformance@0.2.0`：server modern（--requirements 2026-07-28）**197 passed / 0 failed**（含 10 个 tasks 扩展场景全绿，此前 26 项失败纯属系统 Temp 目录拒绝 clang-cl 独占临时文件写入，非源码缺陷）；client modern **469 passed / 0 failed / 0 warnings**（含此前 9 项 ES256/DPoP 认证场景全部转绿），三份 per-leg 基线保持 0 条目。`check-parity` 62 页标题差异 0、`git -c core.whitespace=cr-at-eol diff --check` 0。仅本地验证，远端 CI 未运行。
+
 ## 目标清单
 
-| 目标 | 文件 | 用例 | 断言 |
-|------|------|------|------|
-| mcp-core-tests | JsonRpcTests、McpTypesTests、JsonParserTests、LogTests、ResponseCacheTests、AppsHostBridgeTests | 240 | 690 |
-| mcp-schema-tests | JsonSchema2020Tests | 17 | 51 |
-| mcp-wire-codec-tests | WireCodecTests、SessionHandlerTests、SpanHookTests | 102 | 510 |
-| mcp-server-tests | McpServerTests | 150 | 1178 |
-| mcp-client-tests | McpClientTests、SkillSafetyTests | 131 | 693 |
-| mcp-oauth-tests | OAuthTests | 98 | 464 |
-| mcp-transport-tests | TransportTests、MessageChannelTests | 42 | 189 |
-| mcp-process-tests | ProcessTests | 14 | 57 |
-| mcp-net-tests | NetStackTests、WebSocketClientTests | 42 | 135 |
-| mcp-http-tests | HttpServerTests、ServerCardClientTests | 64 | 360 |
-| mcp-message-filter-tests | MessageFilterTests | 7 | 17 |
-| mcp-token-cache-tests | FileTokenCacheTests | 23 | 80 |
-| mcp-task-store-tests | FileTaskStoreTests | 34 | 252 |
-| mcp-event-store-tests | FileEventStoreTests | 21 | 92 |
-| mcp-streamable-http-tests | StreamableHttpTransportTests、SessionStoreTests | 113 | 650 |
-| mcp-websocket-tests | WebSocketTransportTests | 2 | 5 |
-| mcp-uri-template-tests | UriTemplateTests | 21 | 133 |
-| mcp-stress-tests | StressTests | 7 | 32 |
-| mcp-integration-tests | ClientServerRoundTrip、Phase1InteropTests、Phase2ClosureTests | 19 | 113 |
-| mcp-conformance-tests | ProtocolConformance | 124 | 388 |
-| **合计** | | **1271** | **6089** |
 
-注（T-20 分类，CI 恢复轮刷新计数）：静态 **1271** 与 Windows `ctest -N` 注册 **1250** 之差为 **21** 个条件编译/环境门用例——`FileTokenCacheTests` 9 个 POSIX-only（`#ifndef _WIN32`，含 `AtomicWriteRejectsSymlinkTarget`、`SymlinkedIssuerAnchorRejected`；Windows-only 的 `AtomicWriteRejectsReparsePointTarget` 已注册）、`TransportTests` 2 个 TLS-only（`#ifdef MCP_HAVE_OPENSSL`：`HandshakeAndReadFirstFrame`、`IpSanCertificateVerifies`，本机 OpenSSL 未探到）、`PosixStdioEnvTest` 4 个 POSIX-only（T-11 新增）、`ProcessTests` 3 个 POSIX-only 与 stdio 进程测试 2 个 POSIX-only（`StdioShutdownTimeoutHonored`、`StdioProcessReapedWithoutZombie`）、`JsonSchema2020TestSuite.OfficialValidation2020_12` 1 个环境门（`#ifdef MCP_JSON_SCHEMA_SUITE_DIR`，需 `MCP_RUN_JSON_SCHEMA_SUITE=1`）。逐项归因见 `.handoff/evidence/T-20/coverage-matrix.txt` §5。上表断言合计 6089，另有 `tests/compat/previous_public_api.cpp` 的 2 个断言 token，全仓静态合计 6091。
+
+| 目标 | 文件 | 用例 | 断言 |
+
+|------|------|------|------|
+
+| mcp-core-tests | JsonRpcTests、McpTypesTests、JsonParserTests、LogTests、ResponseCacheTests、AppsHostBridgeTests | 246 | 754 |
+
+| mcp-schema-tests | JsonSchema2020Tests | 17 | 51 |
+
+| mcp-wire-codec-tests | WireCodecTests、SessionHandlerTests、SpanHookTests | 109 | 563 |
+
+| mcp-server-tests | McpServerTests | 155 | 1213 |
+
+| mcp-client-tests | McpClientTests、SkillSafetyTests、CacheSemanticsTests、BoundsGuardTests | 147 | 758 |
+
+| mcp-oauth-tests | OAuthTests | 104 | 492 |
+
+| mcp-transport-tests | TransportTests、MessageChannelTests | 42 | 189 |
+
+| mcp-process-tests | ProcessTests | 14 | 57 |
+
+| mcp-net-tests | NetStackTests、WebSocketClientTests | 42 | 136 |
+
+| mcp-http-tests | HttpServerTests、ServerCardClientTests | 64 | 360 |
+
+| mcp-message-filter-tests | MessageFilterTests | 7 | 17 |
+
+| mcp-token-cache-tests | FileTokenCacheTests | 23 | 80 |
+
+| mcp-task-store-tests | FileTaskStoreTests | 34 | 252 |
+
+| mcp-event-store-tests | FileEventStoreTests | 21 | 92 |
+
+| mcp-streamable-http-tests | StreamableHttpTransportTests、SessionStoreTests | 116 | 680 |
+
+| mcp-websocket-tests | WebSocketTransportTests | 2 | 5 |
+
+| mcp-stress-tests | StressTests | 7 | 32 |
+
+| mcp-uri-template-tests | UriTemplateTests | 21 | 133 |
+
+| mcp-events-tests | EventsServerTests | 8 | 69 |
+
+| mcp-events-webhook-tests | EventsWebhookTests | 11 | 122 |
+
+| mcp-extension-registry-tests | ExtensionRegistryTests | 6 | 45 |
+
+| mcp-middleware-tests | MiddlewareTests | 7 | 33 |
+
+| mcp-task-extension-tests | TaskExtensionTests | 5 | 42 |
+
+| mcp-skills-directory-tests | SkillsDirectoryTests | 3 | 25 |
+
+| mcp-apps-final-tests | AppsFinalTests | 3 | 25 |
+
+| mcp-oauth-client-tests | OAuthClientTests | 6 | 29 |
+
+| mcp-dpop-wif-tests | DPoPWifTests | 5 | 35 |
+
+| mcp-oauth-recovery-tests | OAuthRecoveryTests | 6 | 27 |
+
+| mcp-parallel-wiring-tests | ParallelWiringTests | 5 | 26 |
+
+| mcp-integration-tests | ClientServerRoundTrip、Phase1InteropTests、Phase2ClosureTests | 19 | 113 |
+
+| mcp-conformance-tests | ProtocolConformance | 124 | 388 |
+
+| **合计** | | **1379** | **6843** |
+
+注（当前实测分类，历史 T-20 口径见上文）：静态 **1401** 与 Windows `ctest -N` 注册 **1382** 之差为 **19** 个条件编译/环境门用例——`FileTokenCacheTests` 9 个 POSIX-only（`#ifndef _WIN32`，含 `AtomicWriteRejectsSymlinkTarget`、`SymlinkedIssuerAnchorRejected`；Windows-only 的 `AtomicWriteRejectsReparsePointTarget` 已注册）、`TransportTests` 2 个 TLS-only（`#ifdef MCP_HAVE_OPENSSL`：`HandshakeAndReadFirstFrame`、`IpSanCertificateVerifies`，本机 OpenSSL 未探到）、`PosixStdioEnvTest` 4 个 POSIX-only（T-11 新增）、`ProcessTests` 3 个 POSIX-only 与 stdio 进程测试 2 个 POSIX-only（`StdioShutdownTimeoutHonored`、`StdioProcessReapedWithoutZombie`）、`JsonSchema2020TestSuite.OfficialValidation2020_12` 1 个环境门（`#ifdef MCP_JSON_SCHEMA_SUITE_DIR`，需 `MCP_RUN_JSON_SCHEMA_SUITE=1`）。逐项归因见 `.handoff/evidence/T-20/coverage-matrix.txt` §5。上表断言合计 6941，`tests/compat/previous_public_api.cpp` 当前无断言 token，全仓静态合计 6941。
 
 ## 兼容 smoke（非 ctest）
 
@@ -109,10 +159,10 @@ T-24 文档与兼容门禁（2026-11-25，WT-RELEASE / `98f7988`）：新增中�
 
 ## 官方 conformance suite（.github/workflows/conformance.yml）
 
-- referee pin `@modelcontextprotocol/conformance@0.2.0-alpha.12`（alpha 通道最新；requirements 内核与 alpha.11 一致，升级只收 referee 修补）；server/client 双 job 按 `spec` 矩阵（`2025-11-25` / `2026-07-28`，`fail-fast: false`）各跑双 leg：2025 leg 用 `--spec-version`（legacy 有状态 wire），2026 leg 用 `--requirements 2026-07-28`；conformance-server 以 `--stateless` 切换双模式（stateless 下不固定 `protocol_version`、挂 task_store + 全方法 cache_hints + 注册技能/任务 fixture；stateful 固定 `2025-11-25`），就绪探测按 leg 分化（legacy 探 `initialize`，modern 探 `server/discover`，兼作 liveness）
-- **退出码语义由 referee `--expected-failures` 机制保证**（per-leg 基线映射，2026-10-29 对账：`tests/conformance/baseline.yaml`（未知版本回退）1 条 = server 1（`server-sse-multiple-streams`）+ client 0；`baseline-2025-11-25.yaml`（legacy）1 条 = server 0 + client 1（`http-custom-headers`，本 leg 未运行、保留待复跑；server 侧 `server-sse-multiple-streams` 已于 2026-10-31 随按会话 SSE 多流路由转绿删除，保留即 stale 会致 exit 1）；`baseline-2026-07-28.yaml`（modern）0 条 = server 0 + client 0（`server-stateless` 已随转绿删除））：基线外失败 → exit 1 真回归；过期基线条目（实现落地）→ exit 1 必须删条目——基线只减不增；新增场景一律按实跑结果逐条归因后才入基线，绝不预先臆测
+- referee pin `@modelcontextprotocol/conformance@0.2.0`（稳定版，2026-10-01；2026-12-28 T-02 由 `0.2.0-alpha.12` 升级）；server/client 双 job 按 `spec` 矩阵（`2025-11-25` / `2026-07-28`，`fail-fast: false`）各跑双 leg：2025 leg 用 `--spec-version`（legacy 有状态 wire），2026 leg 用 `--requirements 2026-07-28`；conformance-server 以 `--stateless` 切换双模式（stateless 下不固定 `protocol_version`、挂 task_store + 全方法 cache_hints + 注册技能/任务 fixture；stateful 固定 `2025-11-25`），就绪探测按 leg 分化（legacy 探 `initialize`，modern 探 `server/discover`，兼作 liveness）
+- **退出码语义由 referee `--expected-failures` 机制保证**（2026-12-28 T-04 实测对账：三份 per-leg 基线 `tests/conformance/baseline.yaml`（未知版本回退）、`baseline-2025-11-25.yaml`（legacy）、`baseline-2026-07-28.yaml`（modern）均为 server 0 + client 0；`scripts/run-conformance.sh baseline-check <old.yaml> <new.yaml>` 在 CI 双 job 中强制比对 `HEAD^` 与当前基线，新增条目即拦截，支持块列表与行内列表两种 YAML 写法，CI 不得用 `continue-on-error` 替代）：基线外失败 → exit 1 真回归；过期基线条目 → exit 1 必须删条目；新增场景一律按实跑结果逐条归因后才入基线，绝不预先臆测
 - server fixture：`examples/conformance/server`（`conformance-server`，`MCP_BUILD_CONFORMANCE=ON`），stateful 28 工具 / 4 资源（含 1 URI 模板）/ 5 提示词全集；stateless 另增 `SkillsAndTasks.cpp`（3 技能：weather/greeter manifest + dynamic 动态 + `SetSkillsDirectoryRead(true)`，4 任务工具：greet 同步 + slow_compute/failing_job/protocol_error_job 任务模式，`FileTaskStore` 落临时目录）与 MRTR/Content 修补（`_meta` 合并入 `Params().meta` 后 fixture 改读 `Params().meta` 取 progressToken/logLevel/clientCapabilities，不再走 `GetRequest().meta` 旁路）；`InputRequiredResultPrompt` 改两阶段（首轮回 `input_required` + `request_state`，次轮带上下文渲染）；client 驱动：`examples/conformance/client`（`conformance-client`，随 `MCP_BUILD_EXAMPLES`），15 场景注册表（含新增 `sep-2640-client-no-prefetch/verify-digest/verify-size/verify-frontmatter` 技能场景），`MCP_CONFORMANCE_SCENARIO` env + argv[1] URL，退出码回报结果
-- 基线现状（per-leg 文件为真源，`baseline.yaml` 仅作未知版本回退）：modern（`baseline-2026-07-28.yaml`）0 条（`server-stateless` 已转绿删除：30/0/0 warnings，listen 成功响应不再追加空 result、客户端以 acknowledged 完成订阅后校验数由 28 增至 30）；legacy（`baseline-2025-11-25.yaml`）server 0（`server-sse-multiple-streams` 于 2026-10-31 删除：stateful HTTP 按会话 SSE 多流路由落地后该场景在 legacy 实测 2/2，条目变 stale）+ client 1（`http-custom-headers`，Windows 非 ASCII 环境变量解析失败，Linux CI 预期通过；2026-10-29 本 leg 未运行，保留待复跑）。**2026-10-29 复跑实测**（referee 0.2.0-alpha.12）：server modern 197 passed / 0 failed / 0 warnings（`server-stateless` 30/0/0 warnings）、server legacy 67 passed / 0 failed（同日四 leg 实测）、client modern 450 passed / 9 failed（`auth/client-credentials-jwt`、`auth/dpop`、`auth/dpop-nonce`，本地无 OpenSSL 的 DPoP/ES256 环境限制，不新增基线）、client legacy 233 passed / 0 failed。历史记录：2026-10-15 server legacy 连跑 3/3 `67 passed, 0 failed`、server modern 194 passed + 基线内 1 failed；2026-10-13 client legacy 233/0、client modern 450 passed + 基线内 9 failed（基线按 referee stale 报告删 8 条）。server 侧证据见 [/changelog/2026-10-15-log.md](/changelog/2026-10-15-log.md)；CI 双 job 已改 per-leg 基线映射（见 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)）；B2 已证伪转 B3（`server-stateless` 已转绿删除，`server-sse-multiple-streams` 仍保留）；生产缺口记账同见 tier1-parity 页
+- 基线现状（2026-12-28 T-04 按 `@modelcontextprotocol/conformance@0.2.0` 四腿真实实测重建，详见下条 T-04 记录）：legacy `73 passed / 0 failed`（server）与 `234 passed / 0 failed`（client），modern `169 passed / 26 failed`（server）与 `451 passed / 9 failed`（client），四腿在各自 `--expected-failures` 下均 exit 0；26 项 server 失败集中于 9 个 tasks 扩展场景、9 项 client 失败集中于 `auth/client-credentials-jwt`、`auth/dpop`、`auth/dpop-nonce`，均为 referee 判 `Not scored for 2026-07-28` 的扩展场景，责任 T-17/T-21/T-24，不入计分基线；三份 per-leg 基线 `server`/`client` 条目均为 0，旧 `server-sse-multiple-streams` 与 `http-custom-headers` 已按实测清空；逐场景归因见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-04/`
 - 历史收敛：T11 四 leg 收口与 `gap-and-ci-green` 分支中间轮次计数已收敛为上表终态（T11 专项复核 request_state 5/5、`$ref` 1/1、schema-preservation 9/9 仍有效），明细与技术对标声明见 [/concepts/tier1-parity.md](/concepts/tier1-parity.md)（仅技术对标、无官方 Tier 申报意向）；auth fixture 场景曾走基线，2026-10-29 四 leg 实测后 auth 相关条目已清空（单元已闭环，见 tier1-parity 页遗留记账）
 - server leg 历史：2025 leg 绿（31 场景，GATE1 主会话结论，本任务未复跑）；2026 leg 曾红（modern requirements 23 个 scored 失败，归因表见主会话收口）：G 系列冻结批已解决旧 4 缺口中的 3 个（input-required 非工具双路径 + 自动签名、sep-2164 data 回声、tools-call-with-progress modern 持开缓冲；legacy leg 早已绿），剩余 server-stateless 缺口已于 2026-10-29 复跑转绿（30/0/0 warnings，listen 成功响应不再追加空 result、客户端以 acknowledged 完成订阅，基线条目删除、modern 基线清空），见 tier1-parity 页
 - client leg 历史（2026-10-12 Windows 复跑，脚本修复后直跑；T11 收口结论见上表终态）：**2025 leg** unexpected 唯一 `elicitation-sep1034-client-defaults` 0/5（G 批删条目后仍失败，疑 fixture 未声明 `applyDefaults`，待主会话裁决），`sse-retry` 3/3 通过，auth 由基线覆盖；**2026 leg** unexpected 为 `sep-2322-client-request-state` 0/5（5/0 删除证据作废，疑 G 批链路回归，待主会话裁决）与 `json-schema-ref-no-deref` 0/1（新场景未归因、未入基线，基线只减不增），其余非 auth 全绿。保留条目 `server-sse-multiple-streams` 跨 leg 说明见基线注释
@@ -121,6 +171,8 @@ T-24 文档与兼容门禁（2026-11-25，WT-RELEASE / `98f7988`）：新增中�
 - CI 配置：server/client 双 job `node-version: 22`（referee 依赖 Node 22+ 的 `fs.globSync`）；server 就绪探测为 POST（`probe_ready()`，`--max-time 2`）——旧 `curl GET /mcp` 探测会建立 SSE 长流，`--max-time` 必然超时（退出码 28）
 - 本地复现：`scripts/run-conformance.sh server|client`（`CONFORMANCE_SPEC_VERSION` 默认 `2025-11-25`，`2026-07-28` 时自动切 stateless/requirements/probe）；GATE1 修一处 client leg 缺陷：`--command` 此前传相对路径，经 referee `shell:true` spawn 在 Windows 下全败，现转绝对路径（`resolve_binary` 定位逻辑不动，与 CI 工作流的 `${GITHUB_WORKSPACE}` 绝对路径一致），server leg 直启不受影响
 - **`tools-call-with-progress` legacy 腿首条通知丢失（已修，2026-10-15）**：CI run 23（a351749）`conformance server (2025-11-25)` 腿 `1 passed, 1 failed`（unexpected，两 attempt 均如此），断言 "Expected at least 3 progress notifications, got 2"——首条 progress=0 被静默丢弃。**根因**：SSE 流注册竞态，`SendMessageAsync` 通知只广播给瞬间已注册客户端，注册在 GET 连接线程写 endpoint 帧之后（[HttpServerImpl.cpp](../src/http/HttpServerImpl.cpp)），裁判客户端异步开流后立即发 `tools/call`，工具入口零延迟的首条通知早于注册。**修复**：有界等待从仅 `IsRequest` 扩到 `IsRequest || IsNotification`（50ms 步长/2s 预算，modern hold-open 缓冲路径不受影响）。**修复后实测**（主代理本地，Windows）：server legacy 连跑 3/3 `67 passed, 0 failed` + 基线通过（修复前 4/4 失败）；上一全绿提交 ef1e26a 打同补丁后 2/2 同样 67/67；server modern `--requirements 2026-07-28` exit=0 基线通过（`tasks-lifecycle` 的 `sep-2663-tasks-get-status-failed` 1 失败为既有问题——无修复时 2/2 同样失败，且属 extension 不计分场景）。新增守护用例 `StreamableHttpTransportTest.NotificationBroadcastWaitsForSseListener`（无修复时两处断言均失败）。详见 [/changelog/2026-10-15-log.md](/changelog/2026-10-15-log.md) 与仓库根 `CI-失败分析-run-38557995243.md`
+
+- **2026-12-28 T-04 基线重建与只减不增门禁**（`@modelcontextprotocol/conformance@0.2.0` 稳定版）：清空三份 per-leg 预填条目后按 v0.2.0 四腿真实实测重建，`scripts/run-conformance.sh baseline-check <old.yaml> <new.yaml>` 按 `server:`/`client:` 条目集合拒绝任何新增（人为新增条目实测 exit 1，未变/删减 exit 0；CI 不得用 `continue-on-error` 掩盖）。四腿带 `--expected-failures` 复验：server legacy `73 passed, 0 failed`（exit 0）、server modern `169 passed, 26 failed`（exit 0，26 项集中于 9 个 tasks 扩展场景，referee 判 `Not scored for 2026-07-28`）、client legacy `234 passed, 0 failed`（exit 0）、client modern `451 passed, 9 failed`（exit 0，9 项集中于 `auth/client-credentials-jwt`、`auth/dpop`、`auth/dpop-nonce`，本机无 OpenSSL 的 ES256/DPoP 环境限制，同属不计分扩展场景）。因无计分失败，三份基线 `server`/`client` 条目均为 0；旧 `server-sse-multiple-streams` 与 `http-custom-headers` 按实测清空。逐场景失败归因与五腿日志见 `.handoff/tasks/official-latest-alignment-20261228-194549/evidence/T-04/`。
 
 ## 相关页面
 

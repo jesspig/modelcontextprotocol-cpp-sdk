@@ -59,12 +59,17 @@ PromptsCapability DeserializePromptsCapability(const JsonValue& j) {
     return v;
 }
 
-JsonValue SerializeSamplingCapability(const SamplingCapability&) {
-    return JsonValue(JsonValue::object_tag);
+JsonValue SerializeSamplingCapability(const SamplingCapability& v) {
+    JsonValue obj(JsonValue::object_tag);
+    if (v.tools) obj[detail::kTools] = JsonValue(JsonValue::object_tag);
+    return obj;
 }
 
-SamplingCapability DeserializeSamplingCapability(const JsonValue&) {
-    return SamplingCapability{};
+SamplingCapability DeserializeSamplingCapability(const JsonValue& j) {
+    SamplingCapability v;
+    if (auto* tools = j.Find(detail::kTools); tools && tools->IsObject())
+        v.tools = SamplingToolsCapability{};
+    return v;
 }
 
 JsonValue SerializeRootsCapability(const RootsCapability& v) {

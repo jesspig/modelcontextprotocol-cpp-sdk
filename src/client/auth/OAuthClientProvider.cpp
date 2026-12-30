@@ -503,7 +503,11 @@ OAuthClientProvider::~OAuthClientProvider() = default;
 bool OAuthClientProvider::Authenticate() {
     auto after_wait = [this] { return IsAuthenticated(); };
     return RunSingleFlight<bool>(refresh_mutex_, refresh_cv_, refresh_in_flight_,
-        refresh_owner_, [this] { return AuthenticateUncoalesced(); },
+        refresh_owner_, [this] {
+            const bool ok = AuthenticateUncoalesced();
+            if (ok) last_recovery_action_.store(OAuthRecoveryAction::Reauthorized);
+            return ok;
+        },
         after_wait, after_wait);
 }
 
@@ -590,6 +594,7 @@ bool OAuthClientProvider::DiscoverMetadata() {
         legacy_meta.issuer = options_.server_url;
         legacy_meta.authorization_endpoint = options_.server_url + "/authorize";
         legacy_meta.token_endpoint = options_.server_url + "/token";
+        legacy_meta.code_challenge_methods_supported = {"S256"};
         ValidateMetadataEndpoints(legacy_meta);
         std::lock_guard<std::recursive_mutex> lock(state_mutex_);
         metadata_ = std::move(legacy_meta);
@@ -1057,9 +1062,13 @@ bool OAuthClientProvider::RegisterClient() {
     std::string_view application_type = options_.application_type.empty()
         ? std::string_view{"native"}
         : std::string_view{options_.application_type};
+    std::optional<std::string> dpop_jkt;
+    if (options_.enable_dpop) dpop_jkt = EnsureDPoPKeyThumbprint();
     auto info = ClientRegistrationInfo::RegisterWithPolicy(
         *meta->registration_endpoint,
-        options_.redirect_uri, "mcp-cpp-client", application_type, network_policy_);
+        options_.redirect_uri, "mcp-cpp-client", application_type, network_policy_,
+        options_.request_offline_access.value_or(false),
+        dpop_jkt ? std::optional<std::string_view>(*dpop_jkt) : std::nullopt);
     if (!info) return false;
     if (info->client_secret) RememberClientSecret(*info->client_secret);
     std::lock_guard<std::recursive_mutex> lock(state_mutex_);
@@ -1084,7 +1093,13 @@ bool OAuthClientProvider::StartAuthorizationFlow() {
     auth_url += "&code_challenge=" + code_challenge;
     auth_url += "&code_challenge_method=S256";
     auth_url += "&state=" + UrlEncode(state);
-    const auto scopes = ResolveScopes();
+    auto scopes = ResolveScopes();
+    if (options_.request_offline_access.value_or(false) &&
+        std::find(meta->scopes_supported.begin(), meta->scopes_supported.end(),
+            "offline_access") != meta->scopes_supported.end() &&
+        std::find(scopes.begin(), scopes.end(), "offline_access") == scopes.end()) {
+        scopes.push_back("offline_access");
+    }
     if (!scopes.empty()) {
         std::string scope_str;
         for (auto& s : scopes) {
@@ -1103,6 +1118,10 @@ bool OAuthClientProvider::StartAuthorizationFlow() {
     if (!callback_result) return false;
     if (callback_result->state != state) return false;
     if (!ValidateAuthorizationResponseIssuer(callback_result->iss)) return false;
+    if (callback_result->error && !callback_result->error->empty()) {
+        MCP_LOG(Error, "OAuth authorization response returned an error");
+        return false;
+    }
 
     return ExchangeCodeForToken(callback_result->code, code_verifier);
 }
@@ -1164,7 +1183,11 @@ bool OAuthClientProvider::RefreshTokens() {
     auto after_wait = [this] { return IsAuthenticated(); };
     return RunSingleFlight<bool>(refresh_mutex_, refresh_cv_, refresh_in_flight_,
         refresh_owner_,
-        [this] { return RefreshTokensInternal() == RefreshOutcome::Refreshed; },
+        [this] {
+            const bool ok = RefreshTokensInternal() == RefreshOutcome::Refreshed;
+            if (ok) last_recovery_action_.store(OAuthRecoveryAction::Refreshed);
+            return ok;
+        },
         after_wait, after_wait);
 }
 
@@ -1255,6 +1278,7 @@ std::string OAuthClientProvider::GetAccessToken() {
                 throw McpError(McpErrorCode::InternalError,
                     "OAuth token refresh failed");
             }
+            last_recovery_action_.store(OAuthRecoveryAction::Refreshed);
             return read_token();
         },
         read_token, read_token);
@@ -1296,14 +1320,7 @@ std::string OAuthClientProvider::BuildDPoPProof(
     std::optional<std::string_view> access_token) {
     if (!options_.enable_dpop) return {};
     std::lock_guard<std::mutex> lock(dpop_mutex_);
-    if (!dpop_key_) {
-        auto generated = ext::dpop::GenerateKey();
-        if (!ext::dpop::ValidateKey(generated)) {
-            throw McpError(McpErrorCode::InternalError, "DPoP generated key failed validation");
-        }
-        dpop_key_ = generated;
-        token_cache_->StoreDpopKey(generated);
-    }
+    EnsureDPoPKeyLocked();
     std::optional<std::string_view> nonce;
     std::string token_type;
     if (auto tokens = token_cache_->GetTokens();
@@ -1319,6 +1336,30 @@ std::string OAuthClientProvider::BuildDPoPProof(
         if (it != dpop_nonces_.end() && !it->second.empty()) nonce = it->second;
     }
     return ext::dpop::CreateProof(*dpop_key_, htm, htu, access_token, nonce);
+}
+
+void OAuthClientProvider::EnsureDPoPKeyLocked() {
+    if (dpop_key_) return;
+    auto generated = ext::dpop::GenerateKey();
+    if (!ext::dpop::ValidateKey(generated)) {
+        throw McpError(McpErrorCode::InternalError, "DPoP generated key failed validation");
+    }
+    dpop_key_ = generated;
+    token_cache_->StoreDpopKey(generated);
+}
+
+std::optional<std::string> OAuthClientProvider::EnsureDPoPKeyThumbprint() {
+    if (!options_.enable_dpop) return std::nullopt;
+    std::lock_guard<std::mutex> lock(dpop_mutex_);
+    EnsureDPoPKeyLocked();
+    return ext::dpop::ComputeThumbprint(dpop_key_->x, dpop_key_->y);
+}
+
+std::optional<std::string> OAuthClientProvider::DPoPKeyThumbprint() const {
+    if (!options_.enable_dpop) return std::nullopt;
+    std::lock_guard<std::mutex> lock(dpop_mutex_);
+    if (!dpop_key_) return std::nullopt;
+    return ext::dpop::ComputeThumbprint(dpop_key_->x, dpop_key_->y);
 }
 
 std::string OAuthClientProvider::DPoPNonceBucket(
@@ -1437,19 +1478,15 @@ bool OAuthClientProvider::StepUpAuthorization(
     return StartAuthorizationFlow();
 }
 
+namespace { std::string QuotedChallengeParam(std::string_view header, std::string_view key); }
+
 bool OAuthClientProvider::HandleAuthChallenge(std::string_view www_authenticate) {
     try {
         ValidateClientId();
         if (www_authenticate.size() > 4096) return false;
         auto header = std::string(www_authenticate);
-        auto pos = header.find("resource_metadata=");
-        if (pos == std::string::npos) return false;
-        pos = header.find('"', pos);
-        if (pos == std::string::npos) return false;
-        auto end = header.find('"', pos + 1);
-        if (end == std::string::npos || end == pos + 1 || end - pos - 1 > 2048)
-            return false;
-        auto metadata_url = header.substr(pos + 1, end - pos - 1);
+        const auto metadata_url = QuotedChallengeParam(header, "resource_metadata");
+        if (metadata_url.empty() || metadata_url.size() > 2048) return false;
         if (!IsSecureEndpointUrl(metadata_url)) return false;
 
         auto resp = HttpGetUrl(metadata_url, network_policy_);
@@ -1517,6 +1554,153 @@ bool OAuthClientProvider::HandleAuthChallenge(std::string_view www_authenticate)
     } catch (...) {
         return false;
     }
+}
+
+namespace {
+
+std::string RecoveryLower(std::string_view input) {
+    std::string out(input);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+std::string QuotedChallengeParam(std::string_view header, std::string_view key) {
+    const std::string lower = RecoveryLower(header);
+    const std::string needle = RecoveryLower(key) + "=";
+    size_t pos = 0;
+    while ((pos = lower.find(needle, pos)) != std::string::npos) {
+        if (pos > 0 && lower[pos - 1] != ' ' && lower[pos - 1] != ',') {
+            pos += needle.size();
+            continue;
+        }
+        size_t value = pos + needle.size();
+        while (value < lower.size() &&
+               (lower[value] == ' ' || lower[value] == '\t')) ++value;
+        if (value >= lower.size() || lower[value] != '"') {
+            pos += needle.size();
+            continue;
+        }
+        size_t end = lower.find('"', value + 1);
+        if (end == std::string::npos || end - value - 1 > 2048) return {};
+        return std::string(header.substr(value + 1, end - value - 1));
+    }
+    return {};
+}
+
+std::vector<std::string> ParseChallengeScopes(std::string_view text) {
+    std::vector<std::string> result;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
+        size_t end = pos;
+        while (end < text.size() && text[end] != ' ' && text[end] != '\t') ++end;
+        if (end > pos && end - pos <= 256)
+            result.emplace_back(text.substr(pos, end - pos));
+        pos = end;
+    }
+    return result;
+}
+
+} // namespace
+
+OAuthRecoveryOutcome OAuthClientProvider::RecoverFromChallenge(
+    int status_code, std::string_view www_authenticate)
+{
+    if (status_code != 401 && status_code != 403) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+    if (www_authenticate.size() > 4096) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+    const bool insufficient_scope = status_code == 403 ||
+        RecoveryLower(QuotedChallengeParam(www_authenticate, "error")) ==
+            "insufficient_scope";
+    if (status_code == 403 && !insufficient_scope) {
+        return OAuthRecoveryOutcome{OAuthRecoveryAction::Rejected, {}, {}};
+    }
+
+    auto after_wait = [this] {
+        auto tokens = token_cache_->GetTokens();
+        return OAuthRecoveryOutcome{
+            last_recovery_action_.load(),
+            tokens ? tokens->access_token : std::string{},
+            tokens ? tokens->scopes : std::vector<std::string>{}};
+    };
+    return RunSingleFlight<OAuthRecoveryOutcome>(
+        refresh_mutex_, refresh_cv_, refresh_in_flight_, refresh_owner_,
+        [this, status_code, insufficient_scope, header = std::string(www_authenticate)] {
+            return RecoverFromChallengeUncoalesced(
+                status_code, header, insufficient_scope);
+        },
+        after_wait, after_wait);
+}
+
+OAuthRecoveryOutcome OAuthClientProvider::RecoverFromChallengeUncoalesced(
+    int status_code, const std::string& www_authenticate, bool insufficient_scope)
+{
+    auto outcome = [this](OAuthRecoveryAction action) {
+        last_recovery_action_.store(action);
+        auto tokens = token_cache_->GetTokens();
+        return OAuthRecoveryOutcome{
+            action,
+            tokens ? tokens->access_token : std::string{},
+            tokens ? tokens->scopes : std::vector<std::string>{}};
+    };
+
+    try {
+        ValidateClientId();
+    } catch (...) {
+        return outcome(OAuthRecoveryAction::Rejected);
+    }
+    if (!QuotedChallengeParam(www_authenticate, "resource_metadata").empty()) {
+        if (!EnsureMetadata() || !HandleAuthChallenge(www_authenticate)) {
+            return outcome(OAuthRecoveryAction::Rejected);
+        }
+    }
+    if (status_code != 401 && status_code != 403) {
+        return outcome(OAuthRecoveryAction::Rejected);
+    }
+
+    if (insufficient_scope) {
+        auto required = ParseChallengeScopes(
+            QuotedChallengeParam(www_authenticate, "scope"));
+        if (required.empty()) return outcome(OAuthRecoveryAction::Rejected);
+        auto cached = token_cache_->GetTokens();
+        std::vector<std::string> missing;
+        for (const auto& scope : required) {
+            if (cached && std::find(cached->scopes.begin(), cached->scopes.end(),
+                    scope) != cached->scopes.end()) continue;
+            if (std::find(missing.begin(), missing.end(), scope) == missing.end())
+                missing.push_back(scope);
+        }
+        if (missing.empty()) return outcome(OAuthRecoveryAction::Rejected);
+        {
+            std::lock_guard<std::recursive_mutex> lock(state_mutex_);
+            for (const auto& scope : missing) {
+                if (std::find(options_.scopes.begin(), options_.scopes.end(), scope)
+                    == options_.scopes.end()) {
+                    options_.scopes.push_back(scope);
+                }
+            }
+        }
+        return StartAuthorizationFlow()
+            ? outcome(OAuthRecoveryAction::StepUp)
+            : outcome(OAuthRecoveryAction::Rejected);
+    }
+
+    auto cached = token_cache_->GetTokens();
+    if (cached && !cached->refresh_token.empty()) {
+        auto refreshed = RefreshTokensInternal();
+        if (refreshed == RefreshOutcome::Refreshed)
+            return outcome(OAuthRecoveryAction::Refreshed);
+        if (refreshed == RefreshOutcome::TransientFailure)
+            return outcome(OAuthRecoveryAction::Failed);
+    }
+    return AuthenticateUncoalesced()
+        ? outcome(OAuthRecoveryAction::Reauthorized)
+        : outcome(OAuthRecoveryAction::Failed);
 }
 
 namespace {
@@ -1635,7 +1819,9 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
     std::string_view redirect_uri,
     std::string_view client_name,
     std::string_view application_type,
-    std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy)
+    std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy,
+    bool declare_refresh_token_grant,
+    std::optional<std::string_view> dpop_jkt)
 {
     if (!IsSecureEndpointUrl(registration_endpoint)) {
         MCP_LOG(Error, "OAuth registration endpoint rejected: https is required "
@@ -1653,6 +1839,15 @@ std::optional<ClientRegistrationInfo> ClientRegistrationInfo::RegisterWithPolicy
     obj["client_name"] = JsonValue(std::string(client_name));
     obj["application_type"] = JsonValue(
         std::string(application_type.empty() ? "native" : application_type));
+    if (declare_refresh_token_grant) {
+        JsonValue::Array grants;
+        grants.push_back(JsonValue(std::string("authorization_code")));
+        grants.push_back(JsonValue(std::string("refresh_token")));
+        obj["grant_types"] = JsonValue(std::move(grants));
+    }
+    if (dpop_jkt && !dpop_jkt->empty()) {
+        obj["dpop_jkt"] = JsonValue(std::string(*dpop_jkt));
+    }
 
     auto body = JsonValue(std::move(obj)).Dump();
 

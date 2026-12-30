@@ -5,6 +5,7 @@
 #include <mcp/detail/sha256.hpp>
 
 #include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <optional>
 #include <string>
@@ -75,7 +76,8 @@ inline bool VerifyRequestState(
         auto* iat = out_payload.Find("iat");
         if (!iat || !iat->IsInt()) return false;
         std::time_t now = std::time(nullptr);
-        if (now - iat->GetInt() > ttl.count()) return false;
+        const std::int64_t age = now - iat->GetInt();
+        if (age > ttl.count() || age < -60) return false;
     }
     return true;
 }

@@ -16,6 +16,7 @@
 #include <transport/detail/net/HttpClient.hpp>
 
 #include "McpParamHeaders.hpp"
+#include <mcp/detail/TraceContext.hpp>
 #include "StreamableHttpClientSessionControl.hpp"
 
 #ifdef _WIN32
@@ -324,8 +325,6 @@ namespace {
 
 constexpr DWORD kHttpTimeoutMs = 30000;
 constexpr DWORD kStreamReadSliceMs = 1000;
-constexpr std::chrono::milliseconds kStreamableHttpWinConnectWait(5000);
-constexpr std::chrono::milliseconds kStreamableHttpWinCloseWait(5000);
 
 std::wstring ToWideStr(const std::string& s) {
     if (s.empty()) return {};
@@ -881,6 +880,19 @@ private:
                         hdrs += L"Mcp-Name: " + ToWideStr(McpHeaderValue(n->second)) + L"\r\n";
                     } else if (auto u = obj.find("uri"); u != obj.end() && u->second.IsString()) {
                         hdrs += L"Mcp-Name: " + ToWideStr(McpHeaderValue(u->second)) + L"\r\n";
+                    }
+                    if (auto meta = obj.find("_meta");
+                        meta != obj.end() && meta->second.IsObject()) {
+                        const auto& meta_obj = meta->second;
+                        if (auto* v = meta_obj.Find("traceparent");
+                            v && v->IsString() && detail::IsValidTraceparent(v->GetString()))
+                            hdrs += L"traceparent: " + ToWideStr(v->GetString()) + L"\r\n";
+                        if (auto* v = meta_obj.Find("tracestate");
+                            v && v->IsString() && detail::IsValidTracestate(v->GetString()))
+                            hdrs += L"tracestate: " + ToWideStr(v->GetString()) + L"\r\n";
+                        if (auto* v = meta_obj.Find("baggage");
+                            v && v->IsString() && detail::IsValidBaggage(v->GetString()))
+                            hdrs += L"baggage: " + ToWideStr(v->GetString()) + L"\r\n";
                     }
                 }
                 if (method == "tools/list") {
@@ -1575,8 +1587,6 @@ std::string GetHeader(const detail::net::HttpResponseInfo& resp,
 namespace {
 
 constexpr int kHttpRequestTimeoutSeconds = 30;
-constexpr std::chrono::milliseconds kStreamableHttpPosixConnectWait(5000);
-constexpr std::chrono::milliseconds kStreamableHttpPosixCloseWait(5000);
 
 struct ListenAbort {};
 
@@ -1962,6 +1972,18 @@ private:
                         headers["Mcp-Name"] = McpHeaderValue(n->second);
                     else if (auto u = obj.find("uri"); u != obj.end() && u->second.IsString())
                         headers["Mcp-Name"] = McpHeaderValue(u->second);
+                    if (auto meta = obj.find("_meta");
+                        meta != obj.end() && meta->second.IsObject()) {
+                        if (auto* v = meta->second.Find("traceparent");
+                            v && v->IsString() && detail::IsValidTraceparent(v->GetString()))
+                            headers["traceparent"] = v->GetString();
+                        if (auto* v = meta->second.Find("tracestate");
+                            v && v->IsString() && detail::IsValidTracestate(v->GetString()))
+                            headers["tracestate"] = v->GetString();
+                        if (auto* v = meta->second.Find("baggage");
+                            v && v->IsString() && detail::IsValidBaggage(v->GetString()))
+                            headers["baggage"] = v->GetString();
+                    }
                 }
                 if (method == "tools/list") {
                     NoteToolsListRequest(jv);

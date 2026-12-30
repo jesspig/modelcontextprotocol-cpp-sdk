@@ -2,6 +2,14 @@
 
 本页是 `McpClient`、`ClientOptions`、`RequestHandle`/`RequestOutcome` 与 `ConnectMode` 的**唯一权威签名与字段表**；操作步骤见后续 how-to 页面，how-to 页只链接本页、不重复表格。版本协商语义见 `/zh/learn/protocol-versions`，数据类型见 `/zh/reference/types`，错误码见 `/zh/reference/errors`，传输构造见 `/zh/reference/transports`。0.3.13 的 Tasks/Skills/会话行为收紧与逐项迁移见 [0.3.13 发布说明](/zh/migration/0.3.13)。
 
+## OAuth 四类入口（T-20，A 类新增）
+
+`include/mcp/client/auth/OAuthFlowOptions.hpp` 与 `OAuthFlowClient.hpp` 定义 `OAuthFlowKind::{BrowserInteractive, MultiUserWeb, ServiceCredentials, ExistingToken}` 及 `OAuthFlowClient` 门面；`FileOAuthStore`（`include/mcp/client/auth/FileOAuthStore.hpp`）按用户键隔离令牌文件并沿用 `FileTokenCache` 的原子写与权限收紧。`Authenticate()` 按入口分派，`GetAccessToken()` 在临期时复用 `OAuthClientProvider` single-flight 刷新，`StepUp()` 只请求缺失 scope，`RedactSecrets()` 对 Bearer、缓存 access/refresh token、显式与动态注册 `client_secret` 及缓存 DPoP 私钥标量 `d` 脱敏；`OAuthFlowOptions::allow_legacy_metadata_fallback`（`std::optional<bool>`，默认 `nullopt` 等价 `false`）与 `OAuthClientProvider` 失败关闭默认一致，旧端点回退需显式开启；`MakeAuthChallengeHandler()` 返回含方案的完整头值并保持 403 `insufficient_scope`。
+
+### 统一接线（T-24，A 类 additive，默认空操作）
+
+`ClientOptions` 新增 `events_options`、`middleware_chain`、`extension_registry`、`oauth_flow_client`、`incoming_filters` 与 `outgoing_filters`，默认 `nullopt`/`nullptr`/空；未配置时旧行为不变。`McpClient` 新增 `GetEventsExtension`、`GetExtensionRegistry`、`ListEvents`、`PollEvents`、`RecoverAuthChallenge` 与 `MakeAuthChallengeHandler`；`SendRequestRaw` 同步执行客户端中间件链（支持 inspect/modify/reject）。`WireCodec` 将 `events/list|poll|stream|subscribe|unsubscribe` 与六个 `notifications/events/*` 门控到 2026-07-28 时代：2025 时代返回 `NotInEra`，2026 时代要求 `_meta` 且拒绝带 `id` 的通知。`OAuthClientProvider::DiscoverMetadata` 在显式启用 `allow_legacy_metadata_fallback` 时合成 `S256` PKCE 元数据声明，使旧版 `/authorize` + `/token` 回退流程可完成授权码交换。
+
 ## 工厂与生命周期
 
 | 符号 | 签名/类型 | 默认值/返回 | 说明 |
@@ -158,8 +166,8 @@
 | `enable_tasks_extension` | `bool` | `false` | 门控 `UpdateTask`/`PollTaskToCompletion`；与 `extensions` 共同决定是否接受 task 结果 |
 | `enable_skills_extension` | `bool` | `false` | 门控 `ListSkills`/`GetSkill`/`ReadDirectory` |
 | `enable_progressive_discovery` | `bool` | `false` | 决定 `SearchTools` 是否下发 `query`/`pageSize` |
-| `enable_etag_cache` | `bool` | **`true`** | 与服务端相反；还需进程级 `IsEtagCacheEnabled()` 为真（该开关会被 `ServerOptions::enable_etag_cache` 改写） |
-| `cache_auth_context` | `std::function<std::string()>` | 空 | 返回值变化即清空私有作用域缓存，实现按租户隔离 |
+| `enable_etag_cache` | `bool` | **`true`** | 与服务端相反；还需进程级 `IsEtagCacheEnabled()` 为真（该开关会被 `ServerOptions::enable_etag_cache` 改写）；ETag 存表按 `cache_auth_context` 分区并由 listChanged / resources/updated 通知失效 |
+| `cache_auth_context` | `std::function<std::string()>` | 空 | 返回值变化即清空私有作用域缓存，并按 `<auth_context>\x1F<key>` 隔离 ETag 存表，实现按租户隔离 |
 | `on_transport_close` | `std::function<void()>` | 空 | 仅当传输为 `TransportBase` 子类才接上，否则记 Warning 后忽略；回调内异常被吞 |
 | `on_transport_error` | `std::function<void(std::string_view)>` | 空 | 同上，异常同样被吞 |
 | `DeriveClientCapabilities` | `std::optional<ClientCapabilities> DeriveClientCapabilities(const ClientOptions&)`（自由函数） | 全空时 `nullopt` | 公开的推导入口，可用于自检声明集 |
@@ -199,6 +207,25 @@
 ::: tip
 需要严格单请求超时或拿 `ErrorData` 时，用 `SendRequest(method, params, RequestOptions{...})` 句柄重载；typed 方法的超时语义按上表固定，无法由 `RequestOptions::timeout` 覆盖。
 :::
+
+## OAuth 安全边界（`OAuthClientProvider`）
+
+`OAuthClientProvider`（`include/mcp/client/auth/OAuthClientProvider.hpp`）默认失败关闭，核心安全语义如下：
+
+- **发现与发行方**：PRM-first（RFC 9728）要求 `resource` 与配置资源标识逐字相等；AS 元数据经 issuer 锚定（跨进程持久化）、同源/origin 白名单、HTTPS 端点与逐跳重定向/DNS/地址策略校验；关闭 TLS 时 PKCE 随机源与 SHA-256 仍为内置实现。
+- **PKCE 与授权响应**：`require_pkce_metadata=true`、`require_iss_when_advertised=true`；授权 URL 必带 S256 challenge 与随机 `state`，回调须原样返回 `state`；AS 广告 `authorization_response_iss_parameter_supported` 时 `iss` 必须存在且与元数据 issuer 完全相等（含错误响应，SEP-2468）；token/refresh 响应 `iss` 存在即校验。
+- **资源与受众（RFC 8707）**：`ResolveResourceIndicator()` 注入授权 URL 与全部令牌请求，缓存 `resource` 与当前指示符失配即视为无有效 token；服务端 audience 门失配走 401 `invalid_token`，scope 缺口走 403 `insufficient_scope`。
+- **刷新与提权**：`refresh_mutex_`/`refresh_cv_` single-flight 合并并发刷新，同线程重入直接返回；`invalid_grant`/`invalid_client` 清令牌回落授权码流，瞬时失败保留缓存；`StepUpAuthorization` 合并 scope 后重走授权。
+- **凭据与日志**：`client_secret` 统一经 `ResolveClientSecret()` 解析，DCR secret 单一入口并 `SecureClear` 清零；日志与异常不回显凭据、授权错误码或回调 URL。
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `AuthorizationCodeResult::error` | `std::optional<std::string>` | `nullopt` | 授权错误响应码；在 `state` 与 `iss` 校验之后拒绝，绝不进入令牌交换 |
+| `OAuthClientOptions::request_offline_access` | `std::optional<bool>` | `nullopt` | `true` 且 AS `scopes_supported` 含 `offline_access` 时追加该 scope，并使 DCR `grant_types` 声明 `refresh_token`（SEP-2207）；`nullopt` 等价旧行为 |
+| `require_iss_when_advertised` / `require_pkce_metadata` | `bool` | `true` | 授权响应 iss 与 PKCE S256 元数据强制校验；仅兼容旧流程时显式关闭 |
+| `allow_legacy_metadata_fallback` | `bool` | `false` | 默认发现失败即失败关闭；显式开启才回退直连/OIDC 发现 |
+
+负例守护见 `tests/unit/OAuthTests.cpp`（issuer 不匹配、audience 失配、缺 PKCE 元数据、刷新失败、授权错误响应与离线访问条件追加）。
 
 ## 技能校验辅助函数
 

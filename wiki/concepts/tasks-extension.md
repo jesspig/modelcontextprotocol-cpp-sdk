@@ -50,15 +50,23 @@ wire 层三方法同时属于 2025 与 2026 方法集合（[WireCodec.cpp](../..
 
 `TaskState` 含 `status_message`、`last_updated_at`（Create/Update/Cancel/SetStatus/Advance 全路径刷新）、`ttl_ms`、`poll_interval_ms`、`input_requests`、`input_responses`、`owner`，`FileTaskStore` 与 `InMemoryTaskStore` 均持久化/保留该字段（旧记录 `owner` 为空且不删除、不重写），新增任务经 `CreateTask(id, owner, ttl)` 写入 principal。modern 通知另经 `SerializeDetailedTask`/`IsValidDetailedTask` 生成与校验，经 `MakeGetTaskResultJson` 透传到 `GetTaskResult`。持久化格式为 JSONL 追加 + 阈值压缩，详见 [/classes/file-task-store.md](../classes/file-task-store.md)。
 
-## 官方 conformance 扩展验证（T-21，2026-11-25）
+## 官方 conformance 扩展验证（T-21，2026-11-25 历史实测）
 
-referee `@modelcontextprotocol/conformance@0.2.0-alpha.12` 的 `list --requirements 2026-07-28` 定义 10 个 server 侧 tasks 场景：`tasks-lifecycle`、`tasks-capability-negotiation`、`tasks-wire-fields`、`tasks-request-state-removal`、`tasks-mrtr-input`、`tasks-request-headers`、`tasks-dispatch-and-envelope`、`tasks-status-notifications`、`tasks-required-task-error`、`tasks-mrtr-composition`。WT-RELEASE / `6c947db` 在 Node 22.23.3 下显式执行：
+该轮 referee 为 `@modelcontextprotocol/conformance@0.2.0-alpha.12`（当前已升级为 `0.2.0` 稳定版，见 [/tests.md](/tests.md)）；其 `list --requirements 2026-07-28` 定义 10 个 server 侧 tasks 场景：`tasks-lifecycle`、`tasks-capability-negotiation`、`tasks-wire-fields`、`tasks-request-state-removal`、`tasks-mrtr-input`、`tasks-request-headers`、`tasks-dispatch-and-envelope`、`tasks-status-notifications`、`tasks-required-task-error`、`tasks-mrtr-composition`。WT-RELEASE / `6c947db` 在 Node 22.23.3 下显式执行：
 
 - server modern `--requirements 2026-07-28 --force`：**169 passed / 26 failed / 0 warnings**，退出码 0；26 项失败全部来自上述 10 个场景（`tasks-lifecycle` 2/7、`tasks-capability-negotiation` 2/3、`tasks-wire-fields` 1/3、`tasks-request-state-removal` 1/1、`tasks-mrtr-input` 1/3、`tasks-request-headers` 3/2、`tasks-dispatch-and-envelope` 4/5、`tasks-status-notifications` 0/0、`tasks-required-task-error` 1/1、`tasks-mrtr-composition` 1/1）。referee 在 requirements 模式下把这些 extension 场景判为 expected（for visibility），不计入 core MUST，基线检查通过。
 - server legacy `--suite all --force`：81 passed / 0 failed，退出码 1；唯一 unexpected 为 pending `server-sse-polling` 0/0（fixture 未覆盖该 SSE 轮询语义，不写基线、不以 skip 冒充通过）。
 - 扩展 schema 侧：官方 [ext-tasks](https://github.com/modelcontextprotocol/ext-tasks) v2 固定快照 @ `cc9aaac1...`（v0.2.3）含 76 个 `$defs`，其中 `Task`/`DetailedTask`/`CreateTaskResult`/`GetTaskRequest|Result`/`UpdateTaskRequest|Result`/`CancelTaskRequest|Result`/`Error` 等 22 个正反例全部符合预期（必填字段、状态迁移、任务头 `ttlMs` 类型与错误结构均被正确约束）。
 
 结论：本 SDK 的任务扩展**核心 wire 契约与 schema 形状已对齐官方定义**，但 conformance 的 10 个 tasks 扩展场景仍有 26 项未通过（fixture 能力覆盖缺口，非 core MUST 回归）；已逐场景留证，等待后续补齐 fixture 后复跑，不写基线、不声称全绿。证据见 `.handoff/evidence/T-21/extensions-tasks-skills/` 与 `schema-positive-negative.md`。
+
+### 2026-12-29 复验（TMP/TEMP 重定向至构建内目录）
+
+将 `TMP`/`TEMP` 重定向到 `build/debug/mcp-tmp` 后，referee `@modelcontextprotocol/conformance@0.2.0` 的 server modern（`--requirements 2026-07-28`）实测 **197 passed / 0 failed**，10 个 tasks 扩展场景（`tasks-lifecycle` 9/0、`tasks-capability-negotiation` 5/0、`tasks-wire-fields` 4/0、`tasks-request-state-removal` 3/0、`tasks-mrtr-input` 4/0、`tasks-request-headers` 5/0、`tasks-dispatch-and-envelope` 9/0、`tasks-status-notifications` 0/0、`tasks-required-task-error` 3/0、`tasks-mrtr-composition` 2/0）全部 0 失败。此前 26 项失败根因为系统 Temp 目录拒绝 clang-cl 产物写独占临时文件（`task store: failed to persist task`），非源码或 fixture 缺陷；三份 per-leg 基线保持 0 条目。另核实 SEP-2663 与 referee 0.2.0 均无 `tasks/create` 线协议方法，任务创建由服务端对 `tools/call` 异步化决定，历史文档「未落地的 tasks/create 线协议方法」属误记。
+
+## 独立 TasksExtension 适配层（T-17，Experimental）
+
+`include/mcp/ext/TasksExtension.hpp` 提供 TS 2.6.0 语义的独立适配层（默认关闭，`TasksExtensionOptions::enabled` 显式开启，仅 `2026-07-28` 时代服务），补齐 principal 绑定、能力门控 `-32021`（`data.requiredCapabilities.tasks`）、`CreateToolTask` 工具任务句柄与六方法生命周期；owner 与 `authorized_scopes` 双重归属校验，跨 principal 或 scope 不足统一 `InvalidParams`（`data.kind = "task"`）。工具名与参数绑定由扩展侧表维护，兼容未覆写 `BindTaskTool` 的 `InMemoryTaskStore`，并在 `tasks/get|update|cancel|result|list` 结果中注入 `toolName`/`toolArguments`；`ReclaimExpired`/`tasks/delete` 同步清理状态消息与绑定。底层 `IMcpTaskStore` 与 `FileTaskStore` 签名及终态 TTL 语义不变（A 类新增）；与 `McpServer`/`WireCodec`/conformance 的统一接线由 T-24 完成。
 
 ## 相关页面
 

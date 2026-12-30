@@ -4,6 +4,7 @@
 #include <mcp/McpError.hpp>
 #include <detail/JsonFields.hpp>
 #include <detail/JsonSerializer.hpp>
+#include <mcp/detail/TraceContext.hpp>
 
 namespace mcp {
 
@@ -263,6 +264,57 @@ ResourceLink DeserializeResourceLink(const JsonValue& j) {
     return v;
 }
 
+JsonValue SerializeToolUseContent(const ToolUseContent& v) {
+    JsonValue obj(JsonValue::object_tag);
+    obj[detail::kType] = JsonValue(v.type);
+    obj[detail::kId] = JsonValue(v.id);
+    obj[detail::kName] = JsonValue(v.name);
+    obj[detail::kInput] = v.input;
+    detail::SerializeOptional(obj, detail::kMeta, v.meta);
+    return obj;
+}
+
+ToolUseContent DeserializeToolUseContent(const JsonValue& j) {
+    ToolUseContent v;
+    v.id = j[detail::kId].GetString();
+    v.name = j[detail::kName].GetString();
+    auto* input = j.Find(detail::kInput);
+    if (!input || !input->IsObject())
+        throw McpError(McpErrorCode::DeserializeFailed,
+            "ToolUseContent: field 'input' expected object");
+    v.input = *input;
+    detail::DeserializeOptional(j, detail::kMeta, v.meta);
+    return v;
+}
+
+JsonValue SerializeToolResultContent(const ToolResultContent& v) {
+    JsonValue obj(JsonValue::object_tag);
+    obj[detail::kType] = JsonValue(v.type);
+    obj[detail::kToolUseId] = JsonValue(v.tool_use_id);
+    JsonValue::Array arr;
+    for (const auto& c : v.content) arr.push_back(SerializeContentVariant(c));
+    obj[detail::kContent] = JsonValue(std::move(arr));
+    detail::SerializeOptional(obj, detail::kIsError, v.is_error);
+    detail::SerializeOptional(obj, detail::kStructuredContent, v.structured_content);
+    detail::SerializeOptional(obj, detail::kMeta, v.meta);
+    return obj;
+}
+
+ToolResultContent DeserializeToolResultContent(const JsonValue& j) {
+    ToolResultContent v;
+    v.tool_use_id = j[detail::kToolUseId].GetString();
+    auto* content = j.Find(detail::kContent);
+    if (!content || !content->IsArray())
+        throw McpError(McpErrorCode::DeserializeFailed,
+            "ToolResultContent: field 'content' expected array");
+    for (const auto& c : content->GetArray())
+        v.content.push_back(DeserializeContentVariant(c));
+    detail::DeserializeOptional(j, detail::kIsError, v.is_error);
+    detail::DeserializeOptional(j, detail::kStructuredContent, v.structured_content);
+    detail::DeserializeOptional(j, detail::kMeta, v.meta);
+    return v;
+}
+
 JsonValue SerializeContentVariant(const ContentVariant& content) {
     return std::visit([](const auto& v) -> JsonValue {
         using T = std::decay_t<decltype(v)>;
@@ -274,8 +326,12 @@ JsonValue SerializeContentVariant(const ContentVariant& content) {
             return SerializeAudioContent(v);
         else if constexpr (std::is_same_v<T, EmbeddedResource>)
             return SerializeEmbeddedResource(v);
-        else
+        else if constexpr (std::is_same_v<T, ResourceLink>)
             return SerializeResourceLink(v);
+        else if constexpr (std::is_same_v<T, ToolUseContent>)
+            return SerializeToolUseContent(v);
+        else
+            return SerializeToolResultContent(v);
     }, content);
 }
 
@@ -286,6 +342,8 @@ ContentVariant DeserializeContentVariant(const JsonValue& j) {
     if (type == "audio")         return DeserializeAudioContent(j);
     if (type == "resource")      return DeserializeEmbeddedResource(j);
     if (type == "resource_link") return DeserializeResourceLink(j);
+    if (type == "tool_use")      return DeserializeToolUseContent(j);
+    if (type == "tool_result")   return DeserializeToolResultContent(j);
     throw McpError(McpErrorCode::DeserializeFailed,
         std::string("unknown Content type: ") + type);
 }
@@ -370,9 +428,12 @@ JsonValue SerializeRequestMeta(const RequestMeta& v) {
     if (v.extensions) {
         for (const auto& [k, val] : v.extensions->GetObject()) obj[k] = val;
     }
-    if (v.traceparent) obj[detail::kTraceparent] = JsonValue(*v.traceparent);
-    if (v.tracestate) obj[detail::kTracestate] = JsonValue(*v.tracestate);
-    if (v.baggage) obj[detail::kBaggage] = JsonValue(*v.baggage);
+    if (v.traceparent && detail::IsValidTraceparent(*v.traceparent))
+        obj[detail::kTraceparent] = JsonValue(*v.traceparent);
+    if (v.tracestate && detail::IsValidTracestate(*v.tracestate))
+        obj[detail::kTracestate] = JsonValue(*v.tracestate);
+    if (v.baggage && detail::IsValidBaggage(*v.baggage))
+        obj[detail::kBaggage] = JsonValue(*v.baggage);
     return obj;
 }
 
@@ -388,9 +449,15 @@ RequestMeta DeserializeRequestMeta(const JsonValue& j) {
     if (cc) v.client_capabilities = DeserializeClientCapabilities(*cc);
     auto* ll = j.Find(detail::kMetaLogLevelKey);
     if (ll) v.log_level = DeserializeLoggingLevel(*ll);
-    if (auto* tp = j.Find(detail::kTraceparent)) v.traceparent = tp->GetString();
-    if (auto* ts = j.Find(detail::kTracestate)) v.tracestate = ts->GetString();
-    if (auto* bg = j.Find(detail::kBaggage)) v.baggage = bg->GetString();
+    if (auto* tp = j.Find(detail::kTraceparent);
+        tp && tp->IsString() && detail::IsValidTraceparent(tp->GetString()))
+        v.traceparent = tp->GetString();
+    if (auto* ts = j.Find(detail::kTracestate);
+        ts && ts->IsString() && detail::IsValidTracestate(ts->GetString()))
+        v.tracestate = ts->GetString();
+    if (auto* bg = j.Find(detail::kBaggage);
+        bg && bg->IsString() && detail::IsValidBaggage(bg->GetString()))
+        v.baggage = bg->GetString();
 
     JsonValue ext(JsonValue::object_tag);
     for (const auto& [k, val] : j.GetObject()) {

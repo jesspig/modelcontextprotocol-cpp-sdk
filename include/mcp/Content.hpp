@@ -83,7 +83,27 @@ struct ResourceLink {
     std::optional<JsonValue> meta = std::nullopt;
 };
 
-using ContentVariant = std::variant<TextContent, ImageContent, AudioContent, EmbeddedResource, ResourceLink>;
+struct ToolUseContent {
+    std::string type = "tool_use";
+    std::string id;
+    std::string name;
+    JsonValue input = JsonValue(JsonValue::object_tag);
+    std::optional<JsonValue> meta = std::nullopt;
+};
+
+struct ToolResultContent;
+
+using ContentVariant = std::variant<TextContent, ImageContent, AudioContent,
+    EmbeddedResource, ResourceLink, ToolUseContent, ToolResultContent>;
+
+struct ToolResultContent {
+    std::string type = "tool_result";
+    std::string tool_use_id;
+    std::vector<ContentVariant> content;
+    std::optional<bool> is_error = std::nullopt;
+    std::optional<JsonValue> structured_content = std::nullopt;
+    std::optional<JsonValue> meta = std::nullopt;
+};
 
 struct Implementation;
 enum class LoggingLevel;
@@ -113,6 +133,10 @@ JsonValue SerializeEmbeddedResource(const EmbeddedResource& v);
 EmbeddedResource DeserializeEmbeddedResource(const JsonValue& j);
 JsonValue SerializeResourceLink(const ResourceLink& v);
 ResourceLink DeserializeResourceLink(const JsonValue& j);
+JsonValue SerializeToolUseContent(const ToolUseContent& v);
+ToolUseContent DeserializeToolUseContent(const JsonValue& j);
+JsonValue SerializeToolResultContent(const ToolResultContent& v);
+ToolResultContent DeserializeToolResultContent(const JsonValue& j);
 JsonValue SerializeContentVariant(const ContentVariant& content);
 ContentVariant DeserializeContentVariant(const JsonValue& j);
 

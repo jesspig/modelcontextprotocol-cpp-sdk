@@ -263,6 +263,7 @@ public:
 #else
         ::shutdown(listen_fd_, SHUT_RDWR);
 #endif
+        if (accept_thread_.joinable()) accept_thread_.join();
         CloseFd(listen_fd_);
         std::vector<int> conns;
         {
@@ -275,9 +276,7 @@ public:
 #else
             ::shutdown(fd, SHUT_RDWR);
 #endif
-            CloseFd(fd);
         }
-        if (accept_thread_.joinable()) accept_thread_.join();
         for (std::thread& t : conn_threads_) {
             if (t.joinable()) t.join();
         }
@@ -787,6 +786,7 @@ TEST(WebSocketClientTest, TotalHandshakeDeadlineCoversResponseWait) {
         ASSERT_EQ(error_future.wait_for(std::chrono::seconds(3)), std::future_status::ready);
         EXPECT_NE(error_future.get().find("timed out"), std::string::npos);
         EXPECT_EQ(client.State(), net::WebSocketClient::HandshakeState::Closed);
+        EXPECT_TRUE(WaitFor([&] { return close_count.load() == 1; }));
         EXPECT_EQ(close_count.load(), 1);
     });
 }

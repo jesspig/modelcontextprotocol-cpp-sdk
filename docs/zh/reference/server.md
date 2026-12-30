@@ -141,7 +141,7 @@
 | `protocol_version` | `std::optional<std::string>` | `nullopt` | 固定线路编解码版本并覆盖协商结果（每会话写入）；不改变能力集合 |
 | `server_instructions` | `std::optional<std::string>` | `nullopt` | 随 `initialize`/`discover` 下发 `instructions` |
 | `initialization_timeout` | `std::chrono::seconds` | `60` | **服务端实现当前无任何读取点**（仅客户端同名项生效）；不要依赖它约束握手 |
-| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | 按方法静态映射 `ttlMs`/`cacheScope`；modern 时代缺字段或非法值抛 `InvalidParams` |
+| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | 按方法静态映射 `ttlMs`/`cacheScope`；modern 时代缺字段或非法值（`ttlMs < 0` 或 `> 86400000`、`cacheScope` 非 `public`/`private`）抛 `InvalidParams` |
 | `cache_hint_resolver` | `std::function<std::optional<CacheHint>(std::string_view method)>` | 空 | 优先级高于 `cache_hints`，可被 `SetCacheable` 运行时替换 |
 | `request_state_verifier` | `std::function<bool(std::string_view)>` | 空 | MRTR `requestState` 校验器；给了它就不再用 `request_state_key` 内置校验 |
 | `request_state_key` | `std::optional<std::string>` | `nullopt` | HMAC 密钥：置值即接内置校验器，并在回 `input_required` 时签入 `iat` |
@@ -182,6 +182,32 @@
 
 全部字段声明在 `include/mcp/server/ServerOptions.hpp`，构造期生效点与各处读取点在 `src/server/McpServer.cpp`。
 
+### 类型化中间件（A 类 additive，默认空操作）
+
+`include/mcp/ext/Middleware.hpp` 提供 `MiddlewareContext`、`MiddlewareResult`、`ServerMiddleware`、`ClientMiddleware` 与 `MiddlewareChain`（别名 `ServerMiddlewareChain`/`ClientMiddlewareChain`），对请求/响应/通知/错误四阶段支持 inspect、modify、reject；拒绝默认抛 `McpError(McpErrorCode::HandlerError, reason)`，可指定标准协议错误码。`FilterPipeline` 与 `McpServer/McpClient::Create` 签名和行为不变；通过 `ExecuteThrough` 桥接时顺序固定为「既有 `FilterPipeline` → 新中间件链」，空链即透传。拦截、改写与审计示例见 `docs/snippets/use-typed-middleware.cpp`；本 API 属本 SDK 公开扩展点，非官方核心稳定性承诺。
+
+<<< @/snippets/use-typed-middleware.cpp#server-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#server-modifier
+
+<<< @/snippets/use-typed-middleware.cpp#server-audit
+
+<<< @/snippets/use-typed-middleware.cpp#client-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#client-audit-and-bridge
+
+### 统一接线（T-24，A 类 additive，默认空操作）
+
+`ServerOptions` 新增 `events_options`（`std::optional<ext::events::EventsOptions>`）、`middleware_chain`（`std::shared_ptr<ext::MiddlewareChain>`）与 `extension_registry`（`std::shared_ptr<ext::ExtensionRegistry>`），默认 `nullopt`/`nullptr`，未配置时构造与请求分发行为完全不变。`McpServer` 新增 `RegisterEventType`、`EmitEvent`、`GetEventsServer` 与 `WireEventsHandlers`，按 2026-07-28 时代门控接入 Events 五方法；`DeriveCapabilities` 合并 Events 与注册表声明的能力，配置注册表时 `server/extensions/list` 委派 `ExtensionRegistry::HandleExtensionsList`，任务能力门统一按 `TasksExtensionDeclaredForRequest` 判定。`MakeMiddlewareFilter` 将类型化链桥接为 `MessageFilter`，顺序固定为「既有 `FilterPipeline` → 新中间件链」，并捕获 `McpError`/`std::exception` 经 `SendErrorResponse` 返回协议错误，不让异常 killing 消息循环。
+
+<<< @/snippets/register-an-extension.cpp#define-method
+
+<<< @/snippets/register-an-extension.cpp#register-and-freeze
+
+<<< @/snippets/register-an-extension.cpp#dual-end-call
+
+<<< @/snippets/register-an-extension.cpp#extensions-list
+
 ## 能力推导规则
 
 能力没有赋值入口，全部由注册状态与开关推导（每次注册后重跑，推导函数与调用点都在 `src/server/McpServer.cpp`）：
@@ -215,7 +241,7 @@
 
 ## 内部符号（非用户 API，勿当接口引用）
 
-- `ElicitationInputRequired`、`ToolExecutionFailureMessage`、`IsValidToolName`、`IsSkillEntryUri`、`kElicitTimeout`（600s）、`kFileInputMaxBytes`（8MB）均为 `src/server/McpServer.cpp` 匿名 namespace 内的实现细节，未从头文件导出。
+- `ElicitationInputRequired`、`ToolExecutionFailureMessage`、`IsValidToolName`、`IsSkillEntryUri`、`kElicitTimeout`（600s）均为 `src/server/McpServer.cpp` 匿名 namespace 内的实现细节，未从头文件导出。
 - `detail::MintRequestState` / `detail::VerifyRequestState` / `detail::DecodeRequestStatePayload`（`include/mcp/server/RequestState.hpp`）是 `mcp::detail` 的内部 HMAC/base64url 工具，用户侧只需配置 `request_state_key`/`request_state_verifier`。
 - `McpServer` 的 `Wire*`、`Handle*`、`EffectiveSessionId`、`ClientCapabilitiesFor` 等为私有成员函数（见 `include/mcp/server/McpServer.hpp`），不可作为公共契约引用。
 - `ResolveToolParamAnnotations` 虽是公开方法，返回值却是 `std::vector<detail::McpParamAnnotation>`，属高级用法，常规注册无需触碰。

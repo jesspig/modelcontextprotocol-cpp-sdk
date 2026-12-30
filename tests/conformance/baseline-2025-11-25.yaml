@@ -1,36 +1,14 @@
+# 驱动包：@modelcontextprotocol/conformance@0.2.0
 # per-leg 基线：legacy leg（CONFORMANCE_SPEC_VERSION=2025-11-25）。
-# 来源：tests/conformance/baseline.yaml（2026-10-12 摘录，条目逐字一致）。
 # 选用规则：scripts/run-conformance.sh 按 CONFORMANCE_SPEC_VERSION 映射本文件，
-# 未知版本回退 tests/conformance/baseline.yaml。完整归因见 baseline.yaml，本文件只收
-# legacy leg 实际运行的场景条目（server 1 + client 1）。
-
-# （server 键：2026-10-31 起清空。server-sse-multiple-streams 原以「无 session 时
-# referee 记 WARNING 需条目保绿」保留；stateful HTTP 按会话 SSE 多流路由落地后，
-# 该场景在 legacy 实测 2/2 通过，条目变 stale 反致退出码 1，故删除。完整跨 leg
-# 说明见 baseline.yaml。）
+# 未知版本回退 tests/conformance/baseline.yaml。完整归因见 baseline.yaml。
+#
+# 2026-12-28 T-04 v0.2.0 实测重建：
+#   server legacy 73 passed / 0 failed（exit 0）、
+#   client legacy 234 passed / 0 failed / 0 warnings（exit 0）。
+# 旧 client http-custom-headers 条目在本轮 leg 未运行且无实测失败依据，
+# 按「禁止预填或臆测」清空；本 leg 基线 0 条。只减不增，新增须先有实跑失败归因。
 
 server: []
 
-client:
-    # --- http-custom-headers（Windows 本地失败，Linux 待复核）---
-    # fixture 有对应场景注册且逻辑正确（列工具→按 context 逐个调用），
-    # 但 Windows 下 MCP_CONFORMANCE_CONTEXT 经 getenv 取回时非 ASCII
-    # （世界）与字面控制字符致 JsonValue::Parse 报 invalid UTF-8，
-    # client 退出 1。CI Linux（UTF-8 locale）下预期通过；若 CI modern
-    # invocation 报本条目 stale，即为变绿证据，届时删除。
-    # 旧“fetch-shim/注入点依赖”归因错误：context 系经环境变量下发，
-    # C++ fixture 可读，无需 TS fetch shim。
-    - http-custom-headers
-
-    # --- auth/*：legacy client 条目已全部转绿，2026-10-13 清空---
-    # 2026-10-13 实测（--suite core --spec-version 2025-11-25）：Total 233 passed / 0 failed。
-    # referee 报 stale 4 条，删除证据即该 stale 报告：
-    #   auth/metadata-var1（17 passed）、auth/metadata-var2（17 passed）、
-    #   auth/metadata-var3（17 passed）、auth/scope-step-up（20 passed）。
-    # 前三条成因同 modern leg（ValidateTokenIssuer 由「iss 强制必需」改为
-    # 「存在即校验」，此前 provider 流换 token 阶段恒失败）；
-    # scope-step-up 成因是 SSE 拆除路径——服务端不支持 GET /mcp 时返回 404，
-    # 原 `ListenStateForStatusCode` 把 404 判为 Connecting（可重连），
-    # 触发 5 次退避重连耗尽 referee 的 30s（检查已跑完但进程退不出）。
-    # 本轮将其改判：4xx 视为不支持监听流并静默放弃（对齐既有 405 语义），
-    # 修复后该场景 20 passed 且进程正常退出。
+client: []

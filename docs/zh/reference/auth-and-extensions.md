@@ -71,6 +71,7 @@
 | `IsAuthenticated` / `HasToken` | `bool IsAuthenticated() const` / `bool HasToken() const` | `bool` | 前者要求未过期，后者只要求 access token 非空；两者都校验资源匹配 |
 | `GetAuthorizationHeader` | `std::string GetAuthorizationHeader() const` | `DPoP <token>` 或 `Bearer <token>`，无令牌为空串 | 只读，不触发刷新；方案名由 `enable_dpop` 决定 |
 | `BuildDPoPProof` | `std::string BuildDPoPProof(std::string_view htm, std::string_view htu, std::optional<std::string_view> access_token = std::nullopt)` | 证明 JWT 串；`enable_dpop` 为 false 时空串 | 启动时从 token cache 恢复已校验 P-256 密钥（无则懒生成并持久化），nonce 按 `htu` 的规范化 origin 与 token_type 分桶读取 |
+| `DPoPKeyThumbprint` | `std::optional<std::string> DPoPKeyThumbprint() const` | `nullopt` | `enable_dpop` 且已有可用密钥时返回 P-256 JWK 的 RFC 9449 指纹（内置 SHA-256，不依赖 OpenSSL）；供动态注册发送 `dpop_jkt` |
 | `ApplyDPoPProofHeader` | `void ApplyDPoPProofHeader(const HttpRequestHeaderContext& context, std::map<std::string, std::string>& headers)` | void | 按上下文的方法与 URL 造证明写入 `headers["DPoP"]`，同时把当前 nonce 桶切到该 URL / token_type；未开 dpop、缺方法或 URL 不可解析则原样不动 |
 | `ObserveDPoPNonce` / `SetDPoPNonce` | `void ObserveDPoPNonce(std::string_view dpop_nonce)` / `void SetDPoPNonce(std::string nonce)` | void | 旧入口委托到当前桶（由最近一次 proof/上下文设置决定），空串或超过 1024 字节的观察值忽略；Setter 无条件覆盖且不看 dpop 开关 |
 | 带上下文的 nonce 入口 | `void ObserveDPoPNonce(std::string_view url, std::string_view token_type, std::string_view dpop_nonce)` / `void SetDPoPNonceContext(std::string_view url, std::string_view token_type)` / `std::optional<std::string> GetDPoPNonce(std::string_view url, std::string_view token_type) const` | void / `optional<string>` | 显式按规范化 origin + token_type 分桶观察与读取；跨桶不复用 nonce，host 大小写与默认端口归一化 |
@@ -123,7 +124,7 @@ provider 不被其他公共头引用，三个钩子由调用方在 `HttpClientTr
 | `EcP256Jwk` | `struct { std::string x; std::string y; std::string d; }` | 三个空串 | P-256 JWK，`d` 为私钥标量；`CreateProof` 要求三者齐备 |
 | `GenerateKey` | `EcP256Jwk GenerateKey()` | — | 生成 P-256 密钥（需 OpenSSL） |
 | `ValidateKey` | `bool ValidateKey(const EcP256Jwk& key)` | — | 不依赖 OpenSSL：校验 x/y/d 各为 32 字节、标量在 `[1,n-1]`、点在 P-256 曲线上且 `d·G == (x,y)`；失配返回 `false` |
-| `ComputeThumbprint` | `std::string ComputeThumbprint(std::string_view x, std::string_view y)` | — | 对 `{"crv":"P-256","kty":"EC","x":…,"y":…}` 取 SHA-256 再 base64url；x 或 y 为空抛 `InvalidParams`；不依赖 OpenSSL |
+| `ComputeThumbprint` | `std::string ComputeThumbprint(std::string_view x, std::string_view y)` | — | 对 `{"crv":"P-256","kty":"EC","x":…,"y":…}` 取 SHA-256 再 base64url；x 或 y 为空抛 `InvalidParams`；不依赖 OpenSSL；动态注册在 `enable_dpop` 时将其作为 `dpop_jkt` 发送 |
 | `PublicJwkJson` | `std::string PublicJwkJson(const EcP256Jwk& key)` | — | 只输出 `crv`/`kty`/`x`/`y`，不含 `d`；不依赖 OpenSSL |
 | `CreateProof` | `std::string CreateProof(const EcP256Jwk& key, std::string_view htm, std::string_view htu, std::optional<std::string_view> access_token = std::nullopt, std::optional<std::string_view> nonce = std::nullopt, std::optional<int64_t> iat_override_seconds = std::nullopt)` | 三个 `nullopt` | 产出 DPoP JWT：头部 `typ=dpop+jwt`、`alg=ES256`、内嵌 `jwk`，载荷 `htm`/`htu`/`jti`/`iat`，给了 access token 就写 `ath` |
 | `VerifyProof` | `bool VerifyProof(std::string_view proof, const DPoPVerifyOptions& options, JtiReplayCache& replay)` | — | 校 `typ`/`alg`、`htm`/`htu`（可用 `alternate_htu`）、`ath`、nonce、时间窗、ECDSA 与 jti 回放；不匹配返回 `false`，无 OpenSSL 时改为抛 |
@@ -139,8 +140,8 @@ provider 不被其他公共头引用，三个钩子由调用方在 `HttpClientTr
 | `expected_nonce` | `std::optional<std::string>` | `nullopt` | 非空则证明必须携带同一 nonce |
 | `window_seconds` | `int64_t` | `300` | `iat` 新鲜度窗口 |
 | `now_seconds` | `int64_t` | `0` | `0` 表示改用 `NowSeconds()` |
-| 构造 | `explicit JtiReplayCache(int64_t window_seconds = 300)` | `300`（负数钳为 0） | 每次查表顺带清掉超窗条目 |
-| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | 空 `jti` 或已见过返回 `false`，否则记录并 `true`；`Clear` 清空回放表；两者加锁 |
+| 构造 | `explicit JtiReplayCache(int64_t window_seconds = 300, std::size_t max_entries = 10000)` | `300`（负数钳为 0）、`10000`（0 视作 1） | 每次查表按接收时间清掉超窗条目；满容量按接收时间淘汰最旧条目 |
+| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | 先按接收时间 `now_seconds` 清超窗并查重，再按容量淘汰；空 `jti` 或时间窗内已见返回 `false`，`iat_seconds` 不参与淘汰排序；`Clear` 清空回放表；两者加锁 |
 
 ### 无 OpenSSL 构建的行为
 
@@ -174,6 +175,7 @@ provider 不被其他公共头引用，三个钩子由调用方在 `HttpClientTr
 | `OAuthMetadata` | `struct`：issuer、authorization/token/revocation/registration/jwks/resource 端点与四类 `*_supported` 列表；`static std::optional<OAuthMetadata> Discover(std::string_view server_url, bool allow_legacy_fallback = false, std::optional<std::string_view> expected_resource = std::nullopt)` | 端点串空、列表空 | 后四个端点与 `resource` 为 `optional`；PRM 必须提供与期望资源标识逐字相等的 `resource`，否则不采用；RFC 8414 直连回退默认关闭 |
 | `OAuthTokenResponse` | `struct`：`access_token`/`refresh_token`/`expires_in`/`token_type`/`scope` | `expires_in = 3600`、`token_type = "Bearer"` | 令牌端点响应载荷 |
 | `ClientRegistrationInfo::Register` | `static std::optional<ClientRegistrationInfo> Register(std::string_view registration_endpoint, std::string_view redirect_uri, std::string_view client_name, std::string_view application_type = "native")` | `"native"` | DCR 出口 |
+| `ClientRegistrationInfo::RegisterWithPolicy` | `static std::optional<ClientRegistrationInfo> RegisterWithPolicy(std::string_view registration_endpoint, std::string_view redirect_uri, std::string_view client_name, std::string_view application_type, std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy, bool declare_refresh_token_grant = false, std::optional<std::string_view> dpop_jkt = std::nullopt)` | `false` / `nullopt` | 带出站安全策略的 DCR；非空 `dpop_jkt` 写入注册体绑定 DPoP 密钥，省略等价旧行为 |
 
 ### 内置实现
 

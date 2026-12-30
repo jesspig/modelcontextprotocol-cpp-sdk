@@ -107,7 +107,9 @@ struct ClientRegistrationInfo {
         std::string_view redirect_uri,
         std::string_view client_name,
         std::string_view application_type,
-        std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy);
+        std::shared_ptr<const mcp::detail::net::UrlSecurityPolicy> policy,
+        bool declare_refresh_token_grant = false,
+        std::optional<std::string_view> dpop_jkt = std::nullopt);
 };
 
 } // namespace mcp

@@ -141,7 +141,7 @@ The queries are declared in `include/mcp/server/McpServer.hpp` and `RequestConte
 | `protocol_version` | `std::optional<std::string>` | `nullopt` | Pins the wire codec version and overrides the negotiation outcome (written per session); does not change the capability set |
 | `server_instructions` | `std::optional<std::string>` | `nullopt` | Sent as `instructions` with `initialize`/`discover` |
 | `initialization_timeout` | `std::chrono::seconds` | `60` | **The server implementation currently has no read site at all** (only the client's field of the same name is effective); do not rely on it to bound the handshake |
-| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | Static per-method map of `ttlMs`/`cacheScope`; in the modern era a missing or invalid value throws `InvalidParams` |
+| `cache_hints` | `std::optional<std::map<std::string, CacheHint, std::less<>>>` | `nullopt` | Static per-method map of `ttlMs`/`cacheScope`; in the modern era a missing or invalid value (`ttlMs < 0` or `> 86400000`, `cacheScope` other than `public`/`private`) throws `InvalidParams` |
 | `cache_hint_resolver` | `std::function<std::optional<CacheHint>(std::string_view method)>` | empty | Takes precedence over `cache_hints`; replaceable at runtime via `SetCacheable` |
 | `request_state_verifier` | `std::function<bool(std::string_view)>` | empty | MRTR `requestState` verifier; when set, the built-in `request_state_key` verifier is not installed |
 | `request_state_key` | `std::optional<std::string>` | `nullopt` | HMAC key: setting it installs the built-in verifier and signs `iat` into the state when returning `input_required` |
@@ -182,6 +182,32 @@ The queries are declared in `include/mcp/server/McpServer.hpp` and `RequestConte
 
 Every field is declared in `include/mcp/server/ServerOptions.hpp`; the construction-time effects and the individual read sites are in `src/server/McpServer.cpp`.
 
+### Typed middleware (additive, no-op by default)
+
+`include/mcp/ext/Middleware.hpp` provides `MiddlewareContext`, `MiddlewareResult`, `ServerMiddleware`, `ClientMiddleware`, and `MiddlewareChain` (aliases `ServerMiddlewareChain`/`ClientMiddlewareChain`), supporting inspect, modify, and reject across the request, response, notification, and error phases. Rejection throws `McpError(McpErrorCode::HandlerError, reason)` by default, or an explicit standard protocol error code. `FilterPipeline` and `McpServer/McpClient::Create` keep their signatures and behavior; when bridged with `ExecuteThrough`, the order is fixed as legacy `FilterPipeline` first, typed chain second, and an empty chain passes through unchanged. Intercept, modify, and audit examples live in `docs/snippets/use-typed-middleware.cpp`; this API is an SDK extension point rather than an official core stability guarantee.
+
+<<< @/snippets/use-typed-middleware.cpp#server-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#server-modifier
+
+<<< @/snippets/use-typed-middleware.cpp#server-audit
+
+<<< @/snippets/use-typed-middleware.cpp#client-interceptor
+
+<<< @/snippets/use-typed-middleware.cpp#client-audit-and-bridge
+
+### Unified wiring (T-24, additive, no-op by default)
+
+`ServerOptions` adds `events_options` (`std::optional<ext::events::EventsOptions>`), `middleware_chain` (`std::shared_ptr<ext::MiddlewareChain>`), and `extension_registry` (`std::shared_ptr<ext::ExtensionRegistry>`), all defaulting to `nullopt`/`nullptr`; leaving them unset leaves construction and dispatch behavior unchanged. `McpServer` adds `RegisterEventType`, `EmitEvent`, `GetEventsServer`, and `WireEventsHandlers`, wiring the five Events methods behind the 2026-07-28 era gate; `DeriveCapabilities` merges Events and registry-declared capabilities, `server/extensions/list` delegates to `ExtensionRegistry::HandleExtensionsList` when a registry is configured, and task capability gates share `TasksExtensionDeclaredForRequest`. `MakeMiddlewareFilter` bridges the typed chain into a `MessageFilter` with the fixed order "legacy `FilterPipeline` first, typed chain second", catching `McpError`/`std::exception` and converting rejection into `SendErrorResponse` so exceptions cannot kill the message loop.
+
+<<< @/snippets/register-an-extension.cpp#define-method
+
+<<< @/snippets/register-an-extension.cpp#register-and-freeze
+
+<<< @/snippets/register-an-extension.cpp#dual-end-call
+
+<<< @/snippets/register-an-extension.cpp#extensions-list
+
 ## Capability derivation
 
 Capabilities have no assignment entry point and are derived purely from registrations and flags (re-run after every registration; the derivation function and its call sites are in `src/server/McpServer.cpp`):
@@ -215,7 +241,7 @@ Based on the synchronous path in `src/server/McpServer.cpp` (no `task_store`, or
 
 ## Internal symbols (not user API — never cite them as interface)
 
-- `ElicitationInputRequired`, `ToolExecutionFailureMessage`, `IsValidToolName`, `IsSkillEntryUri`, `kElicitTimeout` (600s) and `kFileInputMaxBytes` (8MB) live in the anonymous namespace of `src/server/McpServer.cpp` and are exported by no header.
+- `ElicitationInputRequired`, `ToolExecutionFailureMessage`, `IsValidToolName`, `IsSkillEntryUri`, `kElicitTimeout` (600s) live in the anonymous namespace of `src/server/McpServer.cpp` and are exported by no header.
 - `detail::MintRequestState` / `detail::VerifyRequestState` / `detail::DecodeRequestStatePayload` (`include/mcp/server/RequestState.hpp`) are internal `mcp::detail` HMAC/base64url helpers; users only configure `request_state_key`/`request_state_verifier`.
 - The `Wire*`, `Handle*`, `EffectiveSessionId` and `ClientCapabilitiesFor` members of `McpServer` are private (see `include/mcp/server/McpServer.hpp`) and are not part of any public contract.
 - `ResolveToolParamAnnotations` is a public method but returns `std::vector<detail::McpParamAnnotation>`; it is an advanced facility that ordinary registrations never need.
