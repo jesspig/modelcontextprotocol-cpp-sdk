@@ -4,6 +4,6 @@
 
 namespace mcp {
 
-inline constexpr std::string_view kSdkVersion = "0.3.13";
+inline constexpr std::string_view kSdkVersion = "0.3.14";
 
 } // namespace mcp
