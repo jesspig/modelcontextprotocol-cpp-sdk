@@ -650,6 +650,13 @@ McpClient::McpClient(
                     handler_->SendErrorResponse(req->id, error.Code(),
                         error.what(), std::nullopt, req->session_id);
                 }
+            },
+            [this](const JsonRpcMessage& message) {
+                const auto* req = AsRequest(message);
+                const std::string session = req ? req->session_id : std::string{};
+                return ext::MiddlewareContext::FromMessage(message,
+                    "",
+                    CurrentNegotiation()->negotiated_version);
             }));
         incoming = std::move(combined);
     }
@@ -2430,7 +2437,23 @@ OAuthRecoveryOutcome McpClient::RecoverAuthChallenge(
 std::function<std::string(std::string_view)> McpClient::MakeAuthChallengeHandler() {
     return [this](std::string_view www_authenticate) -> std::string {
         try {
-            return RecoverAuthChallenge(401, www_authenticate).access_token;
+            std::string lower;
+            lower.reserve(www_authenticate.size());
+            for (char c : www_authenticate) {
+                lower.push_back(c >= 'A' && c <= 'Z'
+                    ? static_cast<char>(c - 'A' + 'a') : c);
+            }
+            const int status_code =
+                lower.find("insufficient_scope") != std::string::npos ? 403 : 401;
+            const auto outcome = RecoverAuthChallenge(status_code, www_authenticate);
+            if (outcome.action == OAuthRecoveryAction::Rejected ||
+                outcome.action == OAuthRecoveryAction::Failed) {
+                return {};
+            }
+            auto header = options_.oauth_flow_client->GetAuthorizationHeader();
+            if (!header.empty()) return header;
+            return outcome.access_token.empty() ? std::string{}
+                : "Bearer " + outcome.access_token;
         } catch (...) {
             return {};
         }

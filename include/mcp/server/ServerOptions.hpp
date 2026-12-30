@@ -100,6 +100,7 @@ struct MCP_API ServerOptions {
     bool enable_triggers_events{false};
     std::optional<ext::events::EventsOptions> events_options;
     std::shared_ptr<ext::MiddlewareChain> middleware_chain;
+    std::string default_principal;
     std::shared_ptr<ext::ExtensionRegistry> extension_registry;
 
     [[deprecated("set enable_tasks_extension=true explicitly")]] bool TasksImplicitlyEnabled() const {

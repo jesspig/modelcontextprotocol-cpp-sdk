@@ -32,6 +32,7 @@ resource: include/mcp/Meta.hpp
 - **出站恰好一次**：`SendMessage` 的发送闭包持有 `shared_ptr/shared_from_this` 与 one-shot 标志，filter 改写/丢弃/抛异常、transport 关闭都不重复发送、不把回调异常扩散到 IO 线程；`TransportSend` span 在 `SendMessage` 入口按消息记一对 Begin/End
 - **订阅通知同样经过出站管线**：`NotifySubscribers` 逐条调用 `SendMessage`，保留 `session_id`、`subscriptionId`，modern 会话按协商版本写 `_meta.protocolVersion`、legacy 不写（[/classes/mcp-session-handler.md](../classes/mcp-session-handler.md)）
 - 用途：认证/审计/限流
+- **双端类型化中间件**：`ServerMiddlewareChain` / `ClientMiddlewareChain`（[Middleware.hpp](../../include/mcp/ext/Middleware.hpp)）经 `MakeMiddlewareFilter` 挂接到同一管线，`kModify` 后按改写消息重算 `method` 与 `phase`；`McpServer`/`McpClient` 注入真实 `AuthenticatedPrincipalFor` 与协商版本（`ServerOptions::default_principal` 供无认证传输使用），使下游鉴权与路由按真实请求上下文判定
 
 ## 相关页面
 

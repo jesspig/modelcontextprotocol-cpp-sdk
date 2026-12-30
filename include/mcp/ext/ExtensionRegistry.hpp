@@ -74,6 +74,8 @@ private:
     mutable std::mutex mutex_;
     bool frozen_{false};
     std::optional<JsonValue> capability_snapshot_;
+
+    [[nodiscard]] std::vector<std::string> ResolveOrderLocked() const;
 };
 
 } // namespace ext

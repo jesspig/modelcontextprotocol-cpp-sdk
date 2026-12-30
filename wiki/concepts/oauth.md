@@ -15,7 +15,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 ## DPoP 重放缓存与 WIF（T-21）
 
-`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后，超出容量时淘汰 `iat` 最旧条目，保证重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
+`ext::dpop::JtiReplayCache` 新增有界容量参数（默认 10000 条）与 `Size()`：按时间窗清理过期条目后先查重再淘汰，超出容量时按接收时间 `now_seconds` 淘汰最旧条目（不采信客户端可控 `iat`），保证满容量时时间窗内重放仍被拒绝且重放防护有界内存。`client/auth/Wif.hpp` 提供 RFC 8693 风格 Workload Identity Federation 交换：`ParseWifAssertionClaims` 解析并校验 JWT 三段、非 `none` 算法、`iss`/`sub`/`aud`/`exp`/`iat`/`nbf`；`ExchangeWifToken` 在交换前核对 `issuer`、`audience`、有效期与目标 `resource`，缺项默认拒绝，仅允许 https 或本机环回 token endpoint，并将 subject_token/client_secret 排除在错误消息之外。本机无 OpenSSL，`VerifyProof`/ES256 签名路径未实测（A 类新增，不修改 `mcp-openssl` 施加路径）。
 
 ## 过期会话恢复与 scope step-up 挑战（T-22）
 
@@ -23,7 +23,7 @@ resource: src/client/auth/OAuthClientProvider.cpp
 
 ## Batteries-included 客户端入口（T-20）
 
-`OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、access/refresh token 与 client_secret，日志不泄漏明文凭据。
+`OAuthFlowOptions` / `OAuthFlowClient`（[OAuthFlowClient.hpp](../../include/mcp/client/auth/OAuthFlowClient.hpp)）提供四类入口：`BrowserInteractive`、`MultiUserWeb`（要求每用户 `ITokenCache`）、`ServiceCredentials`（要求 `client_id` + `client_secret`，拒绝交互回调）、`ExistingToken`（可用已有令牌或缓存令牌，过期时经单飞自动刷新）。`FileOAuthStore` 继承 `FileTokenCache`，按 `base_dir` + 用户键 SHA-256 前缀命名文件并沿用 `WriteAtomic` 独占创建与权限收紧语义；`GetAccessToken` 在令牌临期时复用 `OAuthClientProvider` 的 single-flight 刷新；`StepUp` 仅对缺失 scope 调用 `StepUpAuthorization`；`Redact`/`RedactSecrets` 脱敏 Bearer、缓存 access/refresh token、显式与动态注册 client_secret 及缓存 DPoP 私钥标量 `d`，日志不泄漏明文凭据；`OAuthFlowOptions::allow_legacy_metadata_fallback`（`std::optional<bool>`，默认 `nullopt` 等价 `false`）与 `OAuthClientProvider` 失败关闭默认一致，需旧回退时显式开启；`MakeAuthChallengeHandler` 返回含方案的完整头值并保持 403 `insufficient_scope`。
 
 ## 流程（`Authenticate()`）
 

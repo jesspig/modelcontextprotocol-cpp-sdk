@@ -3,6 +3,7 @@
 #include <mcp/Export.hpp>
 #include <mcp/JsonRpc.hpp>
 #include <mcp/ext/EventsTypes.hpp>
+#include <mcp/ext/WebhookSecurity.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,8 @@ struct EventsOptions {
     size_t max_events_per_page{kMaxEventsPerPage};
     int64_t default_heartbeat_ms{kDefaultHeartbeatMs};
     int64_t default_ttl_ms{kDefaultTtlMs};
+    WebhookPolicy webhook_policy;
+    std::optional<bool> filter_arguments;
 };
 
 struct StoredEvent {
@@ -107,6 +110,7 @@ private:
         std::string name;
         std::string arguments_canonical;
         std::string secret;
+        uint64_t after_seq{0};
         int64_t expires_at_ms{0};
     };
 

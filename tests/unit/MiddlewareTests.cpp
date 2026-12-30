@@ -224,3 +224,79 @@ TEST(MiddlewareTest, ConcurrentRunIsThreadSafe) {
     for (auto& worker : workers) worker.join();
     EXPECT_EQ(failures.load(), 0);
 }
+
+TEST(MiddlewareTest, ModifyRefreshesMethodAndPhaseAndPreservesContext) {
+    ServerMiddlewareChain chain;
+    std::vector<std::string> methods;
+    std::vector<MiddlewarePhase> phases;
+    std::vector<std::string> principals;
+    std::vector<std::string> versions;
+    chain.AddServer([&](const MiddlewareContext& ctx) {
+        methods.push_back(ctx.method);
+        phases.push_back(ctx.phase);
+        principals.push_back(ctx.principal);
+        versions.push_back(ctx.protocol_version);
+        if (ctx.method == "tools/call") {
+            JsonRpcNotification rewritten;
+            rewritten.method = "notifications/tools/list_changed";
+            return MiddlewareResult::Modify(rewritten);
+        }
+        return MiddlewareResult::Continue();
+    });
+    chain.AddServer([&](const MiddlewareContext& ctx) {
+        methods.push_back(ctx.method);
+        phases.push_back(ctx.phase);
+        principals.push_back(ctx.principal);
+        versions.push_back(ctx.protocol_version);
+        return MiddlewareResult::Continue();
+    });
+    (void)chain.Run(MiddlewareContext::FromMessage(MakeRequest(), "alice", "2025-06-18"));
+    EXPECT_EQ(methods, (std::vector<std::string>{
+        "tools/call", "notifications/tools/list_changed"}));
+    EXPECT_EQ(phases, (std::vector<MiddlewarePhase>{
+        MiddlewarePhase::kRequest, MiddlewarePhase::kNotification}));
+    EXPECT_EQ(principals, (std::vector<std::string>{"alice", "alice"}));
+    EXPECT_EQ(versions, (std::vector<std::string>{"2025-06-18", "2025-06-18"}));
+}
+
+TEST(MiddlewareTest, MakeMiddlewareFilterUsesContextFactory) {
+    auto chain = std::make_shared<ServerMiddlewareChain>();
+    std::string principal;
+    std::string version;
+    chain->AddServer([&](const MiddlewareContext& ctx) {
+        principal = ctx.principal;
+        version = ctx.protocol_version;
+        return MiddlewareResult::Continue();
+    });
+    auto filter = MakeMiddlewareFilter(chain, nullptr,
+        [](const JsonRpcMessage& message) {
+            return MiddlewareContext::FromMessage(message, "bob", "2025-06-18");
+        });
+    bool reached = false;
+    filter->Filter(MakeRequest(), [&](const JsonRpcMessage&) { reached = true; });
+    EXPECT_TRUE(reached);
+    EXPECT_EQ(principal, "bob");
+    EXPECT_EQ(version, "2025-06-18");
+
+    auto default_filter = MakeMiddlewareFilter(chain, nullptr);
+    default_filter->Filter(MakeRequest(), [](const JsonRpcMessage&) {});
+    EXPECT_TRUE(principal.empty());
+    EXPECT_EQ(version, "2026-07-28");
+}
+
+TEST(MiddlewareTest, ExecuteThroughPropagatesBaseContext) {
+    FilterPipeline legacy;
+    ServerMiddlewareChain typed;
+    std::string principal;
+    std::string version;
+    typed.AddServer([&](const MiddlewareContext& ctx) {
+        principal = ctx.principal;
+        version = ctx.protocol_version;
+        return MiddlewareResult::Continue();
+    });
+    const MiddlewareContext base =
+        MiddlewareContext::FromMessage(MakeRequest(), "carol", "2025-06-18");
+    (void)typed.ExecuteThrough(legacy, MakeRequest("ping"), nullptr, base);
+    EXPECT_EQ(principal, "carol");
+    EXPECT_EQ(version, "2025-06-18");
+}

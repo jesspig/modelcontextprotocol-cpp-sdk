@@ -3,6 +3,7 @@
 #include <mcp/ErrorCodes.hpp>
 #include <mcp/Log.hpp>
 #include <mcp/client/auth/OAuthClientProvider.hpp>
+#include <mcp/client/auth/OAuthFlowClient.hpp>
 #include <mcp/client/auth/TokenCache.hpp>
 #include <mcp/detail/Base64Url.hpp>
 #include <mcp/ext/DPoP.hpp>
@@ -2411,6 +2412,26 @@ TEST(OAuthTest, TriggerWebhookLogDoesNotLeakWebhookUrl) {
     EXPECT_NE(captured.find("127.0.0.1"), std::string::npos);
 }
 
+TEST(OAuthTest, TriggerWebhookRejectsLoopbackAndMetadataTargets) {
+    std::string captured;
+    auto previous_handler = mcp::GetLogHandler();
+    auto previous_level = mcp::GetLogLevel();
+    mcp::SetLogLevel(mcp::LogLevel::Warning);
+    mcp::SetLogHandler([&captured](const mcp::LogRecord& record) {
+        captured += std::string(record.message);
+        captured += "\n";
+    });
+    mcp::ext::PostTriggerWebhook("http://127.0.0.1:1/hook", "{}",
+        std::chrono::milliseconds(200));
+    mcp::ext::PostTriggerWebhook("https://169.254.169.254/latest/meta-data", "{}",
+        std::chrono::milliseconds(200));
+    mcp::SetLogHandler(previous_handler);
+    mcp::SetLogLevel(previous_level);
+
+    EXPECT_NE(captured.find("blocked unsafe webhook target"), std::string::npos);
+    EXPECT_EQ(captured.find("169.254.169.254/latest/meta-data"), std::string::npos);
+}
+
 TEST(OAuthFallbackTest, StrictDefaults) {
     OAuthClientOptions opts;
     EXPECT_TRUE(opts.require_iss_when_advertised);
@@ -3573,6 +3594,21 @@ TEST(OAuthTest, DcrDeclaresRefreshTokenGrantWhenOfflineAccessRequested) {
     auto default_body = run(std::nullopt);
     EXPECT_EQ(default_body.find("\"grant_types\""), std::string::npos);
     server.Stop();
+}
+
+TEST(OAuthTest, FlowClientAuthorizationHeaderIncludesScheme) {
+    auto cache = std::make_shared<InMemoryTokenCache>();
+    TokenContainer token;
+    token.access_token = "preloaded_token";
+    token.expires_at = 4102444800000;
+    cache->StoreTokens(token);
+
+    OAuthFlowOptions options;
+    options.kind = OAuthFlowKind::ExistingToken;
+    options.token_cache = cache;
+    OAuthFlowClient client(options);
+
+    EXPECT_EQ(client.GetAuthorizationHeader(), "Bearer preloaded_token");
 }
 
 

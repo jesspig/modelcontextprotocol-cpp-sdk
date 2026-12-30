@@ -265,3 +265,136 @@ TEST(EventsServerTest, DescriptorValidationRejectsInvalidDelivery) {
     ASSERT_EQ(listed.Find("events")->GetArray().size(), 1u);
     EXPECT_EQ(listed.Find("events")->GetArray()[0].Find("delivery")->GetArray().size(), 1u);
 }
+
+TEST(EventsServerTest, WebhookSubscriptionRejectsPrivateAndMetadataUrls) {
+    EventsServer server(EnabledOptions());
+    server.RegisterEventType(MakeDescriptor("incident.created", {"webhook"}));
+    auto make_sub = [](const std::string& url) {
+        return MakeRequest(kEventsSubscribe,
+            std::string("{\"name\":\"incident.created\",\"arguments\":{\"severity\":\"P1\"},") +
+            "\"delivery\":{\"mode\":\"webhook\",\"url\":\"" + url +
+            "\",\"secret\":\"" + ValidSecret() + "\"}}");
+    };
+    EXPECT_THROW((void)server.HandleRequest(make_sub("https://127.0.0.1/hook"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub(
+        "https://169.254.169.254/latest/meta-data"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub("https://[::1]/hook"), "alice"), McpError);
+    EXPECT_THROW((void)server.HandleRequest(make_sub(
+        "https://hooks.example.com:" + std::string(64, '9') + "/hook"), "alice"), McpError);
+    EXPECT_NO_THROW((void)server.HandleRequest(make_sub("https://hooks.example.com/hook"), "alice"));
+    EXPECT_EQ(server.ActiveSubscriptionCount(), 1u);
+
+    EventsOptions permissive = EnabledOptions();
+    permissive.webhook_policy.allow_private_addresses = true;
+    EventsServer local_server(permissive);
+    local_server.RegisterEventType(MakeDescriptor("incident.created", {"webhook"}));
+    EXPECT_NO_THROW((void)local_server.HandleRequest(
+        make_sub("https://127.0.0.1/hook"), "alice"));
+}
+
+TEST(EventsServerTest, StartStreamWithCancelledTokenDoesNotDeadlock) {
+    EventsServer server(EnabledOptions());
+    server.RegisterEventType(MakeDescriptor("incident.created", {"push"}));
+    CancelToken token;
+    token.Cancel("already closed");
+    std::vector<JsonValue> notifications;
+    EventsStreamCallbacks callbacks{[&](const JsonValue& notification) {
+        notifications.push_back(notification);
+        return true;
+    }};
+    auto result = server.StartStream(
+        MakeRequest(kEventsStream,
+            R"({"name":"incident.created","arguments":{"severity":"P1"}})"),
+        "alice", callbacks, token);
+    EXPECT_EQ(result.Find("resultType")->GetString(), "complete");
+    EXPECT_TRUE(notifications.empty());
+    EXPECT_EQ(server.ActiveStreamCount(), 0u);
+}
+
+TEST(EventsServerTest, SubscribeCursorIsReplayStartAndReportsTruncation) {
+    EventsOptions options = EnabledOptions();
+    options.max_buffered_events = 3;
+    EventsServer server(options);
+    server.RegisterEventType(MakeDescriptor("incident.created", {"webhook", "poll"}));
+    auto subscribe = [&](const std::string& cursor) {
+        std::string body =
+            std::string("{\"name\":\"incident.created\",\"arguments\":{\"severity\":\"P1\"},") +
+            "\"delivery\":{\"mode\":\"webhook\",\"url\":\"https://hooks.example.com/hook\"," +
+            "\"secret\":\"" + ValidSecret() + "\"}";
+        if (!cursor.empty()) body += ",\"cursor\":\"" + cursor + "\"";
+        body += "}";
+        return server.HandleRequest(MakeRequest(kEventsSubscribe, body), "alice");
+    };
+    for (int i = 0; i < 5; ++i) {
+        (void)server.Emit("incident.created", JsonValue::Parse(R"({"id":"x"})"),
+            "evt_" + std::to_string(i));
+    }
+
+    const auto first = subscribe("");
+    EXPECT_FALSE(first.Find("truncated")->GetBool());
+    const std::string cursor = first.Find("cursor")->GetString();
+
+    for (int i = 5; i < 8; ++i) {
+        (void)server.Emit("incident.created", JsonValue::Parse(R"({"id":"x"})"),
+            "evt_" + std::to_string(i));
+    }
+    const auto replay = subscribe(cursor);
+    EXPECT_EQ(replay.Find("cursor")->GetString(), cursor);
+    EXPECT_FALSE(replay.Find("truncated")->GetBool());
+
+    (void)server.Emit("incident.created", JsonValue::Parse(R"({"id":"x"})"), "evt_8");
+    const auto stale = subscribe(cursor);
+    EXPECT_TRUE(stale.Find("truncated")->GetBool());
+    EXPECT_NE(stale.Find("cursor")->GetString(), cursor);
+}
+
+TEST(EventsServerTest, ArgumentsFilteringIsOptInForStreamsAndPoll) {
+    EventsOptions options = EnabledOptions();
+    EXPECT_FALSE(options.filter_arguments.has_value());
+    EventsServer default_server(options);
+    default_server.RegisterEventType(MakeDescriptor("incident.created", {"push"}));
+    std::vector<JsonValue> default_notifications;
+    EventsStreamCallbacks default_callbacks{[&](const JsonValue& notification) {
+        default_notifications.push_back(notification);
+        return true;
+    }};
+    CancelToken default_token;
+    (void)default_server.StartStream(
+        MakeRequest(kEventsStream,
+            R"({"name":"incident.created","arguments":{"severity":"P1"}})"),
+        "alice", default_callbacks, default_token);
+    (void)default_server.Emit("incident.created", JsonValue::Parse(R"({"id":"x"})"), "evt_1");
+    EXPECT_EQ(default_notifications.size(), 2u);
+
+    options.filter_arguments = true;
+    EventsServer filtered(options);
+    filtered.RegisterEventType(MakeDescriptor("incident.created", {"push", "poll"}));
+    ASSERT_TRUE(filtered.CapabilitySettings().has_value());
+    EXPECT_TRUE(filtered.CapabilitySettings()->Find("argumentsFiltering")->GetBool());
+    std::vector<JsonValue> filtered_notifications;
+    EventsStreamCallbacks filtered_callbacks{[&](const JsonValue& notification) {
+        filtered_notifications.push_back(notification);
+        return true;
+    }};
+    CancelToken filtered_token;
+    (void)filtered.StartStream(
+        MakeRequest(kEventsStream,
+            R"({"name":"incident.created","arguments":{"severity":"P1"}})"),
+        "alice", filtered_callbacks, filtered_token);
+    ASSERT_EQ(filtered_notifications.size(), 1u);
+    const std::string active_cursor =
+        filtered_notifications[0].Find("params")->Find("cursor")->GetString();
+    (void)filtered.Emit("incident.created",
+        JsonValue::Parse(R"({"severity":"P2","id":"a"})"), "evt_1");
+    (void)filtered.Emit("incident.created",
+        JsonValue::Parse(R"({"severity":"P1","id":"b"})"), "evt_2");
+    ASSERT_EQ(filtered_notifications.size(), 2u);
+    EXPECT_EQ(filtered_notifications[1].Find("params")->Find("eventId")->GetString(), "evt_2");
+
+    auto poll = filtered.HandleRequest(MakeRequest(kEventsPoll,
+        std::string("{\"name\":\"incident.created\",\"arguments\":{\"severity\":\"P1\"},") +
+        "\"cursor\":\"" + active_cursor + "\"}"), "alice");
+    const auto& events = poll.Find("events")->GetArray();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].Find("eventId")->GetString(), "evt_2");
+}

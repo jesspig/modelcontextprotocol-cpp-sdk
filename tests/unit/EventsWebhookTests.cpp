@@ -1,6 +1,7 @@
 #include <mcp/McpError.hpp>
 #include <mcp/detail/Base64Url.hpp>
 #include <mcp/ext/EventsClient.hpp>
+#include <mcp/ext/TriggersExtension.hpp>
 #include <mcp/ext/WebhookSecurity.hpp>
 
 #include <gtest/gtest.h>
@@ -394,4 +395,38 @@ TEST(EventsClientExtensionTest, RefreshResponseAdvancesQuietCursorAndTtl) {
 
     subscription.url = "https://127.0.0.1/hook";
     EXPECT_THROW(client.UpsertSubscription(subscription), McpError);
+}
+
+TEST(WebhookSecurityTest, OversizeNumericPortIsRejectedWithoutThrow) {
+    WebhookPolicy policy;
+    const std::string long_port(64, '9');
+    EXPECT_NO_THROW((void)ValidateCallbackUrl(
+        "https://hooks.example.com:" + long_port + "/hook", policy));
+    EXPECT_FALSE(ValidateCallbackUrl(
+        "https://hooks.example.com:" + long_port + "/hook", policy));
+    EXPECT_FALSE(ValidateCallbackUrl("https://hooks.example.com:65536/hook", policy));
+    EXPECT_TRUE(ValidateCallbackUrl("https://hooks.example.com:8443/hook", policy));
+}
+
+TEST(WebhookSecurityTest, TriggersExtensionRejectsPrivateAndMetadataWebhooks) {
+    ext::TriggersExtensionOptions options;
+    options.enabled = true;
+    ext::TriggersExtension extension(options);
+    EXPECT_THROW((void)extension.Register("t1", {"event.created"},
+        "https://127.0.0.1/hook"), McpError);
+    EXPECT_THROW((void)extension.Register("t1", {"event.created"},
+        "https://169.254.169.254/latest/meta-data"), McpError);
+    EXPECT_THROW((void)extension.Register("t1", {"event.created"},
+        "https://[::1]/hook"), McpError);
+    EXPECT_THROW((void)extension.Register("t1", {"event.created"},
+        "https://hooks.example.com:" + std::string(64, '9') + "/hook"), McpError);
+    EXPECT_NO_THROW(extension.Register("t1", {"event.created"},
+        "https://hooks.example.com/hook"));
+    EXPECT_EQ(extension.Size(), 1u);
+
+    ext::TriggersExtensionOptions permissive;
+    permissive.enabled = true;
+    permissive.webhook_policy.allow_private_addresses = true;
+    ext::TriggersExtension local(permissive);
+    EXPECT_NO_THROW(local.Register("t1", {"event.created"}, "https://127.0.0.1/hook"));
 }

@@ -65,7 +65,8 @@ public:
         std::function<void(const JsonRpcMessage&)> final_handler = nullptr) const;
     [[nodiscard]] JsonRpcMessage ExecuteThrough(FilterPipeline& legacy,
         const JsonRpcMessage& message,
-        std::function<void(const JsonRpcMessage&)> final_handler = nullptr) const;
+        std::function<void(const JsonRpcMessage&)> final_handler = nullptr,
+        const MiddlewareContext& base_context = {}) const;
 
 private:
     std::vector<MiddlewareHandler> middlewares_;
@@ -77,7 +78,8 @@ using ClientMiddlewareChain = MiddlewareChain;
 
 MCP_API std::shared_ptr<MessageFilter> MakeMiddlewareFilter(
     std::shared_ptr<const MiddlewareChain> chain,
-    std::function<void(const JsonRpcMessage& message, const McpError& error)> on_error = nullptr);
+    std::function<void(const JsonRpcMessage& message, const McpError& error)> on_error = nullptr,
+    std::function<MiddlewareContext(const JsonRpcMessage&)> context_factory = nullptr);
 
 } // namespace ext
 } // namespace mcp

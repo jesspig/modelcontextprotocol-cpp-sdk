@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <string>
 #include <thread>
 #include <vector>
@@ -174,4 +175,40 @@ TEST(ExtensionRegistryTest, MethodsForExtensionAndConcurrentRegistration) {
     for (auto& worker : workers) worker.join();
     EXPECT_EQ(registry.ExtensionCount(), 9u);
     EXPECT_EQ(registry.Methods().size(), 10u);
+}
+
+TEST(ExtensionRegistryTest, ConcurrentFreezeAndRegisterNeverFreezesInvalidDependencies) {
+    for (int round = 0; round < 20; ++round) {
+        ExtensionRegistry registry;
+        registry.Register(MakeDescriptor("com.example/base"));
+        std::atomic<bool> go{false};
+        std::vector<std::thread> workers;
+        for (int i = 0; i < 4; ++i) {
+            workers.emplace_back([&registry, &go, round, i] {
+                while (!go.load()) {}
+                auto descriptor = MakeDescriptor(
+                    "com.example/node" + std::to_string(round) + std::to_string(i),
+                    {"com.example/missing" + std::to_string(i)},
+                    "node/method" + std::to_string(i));
+                try {
+                    registry.Register(std::move(descriptor));
+                } catch (const McpError&) {
+                }
+            });
+        }
+        workers.emplace_back([&registry, &go] {
+            while (!go.load()) {}
+            try {
+                registry.Freeze();
+            } catch (const McpError&) {
+            }
+        });
+        go.store(true);
+        for (auto& worker : workers) worker.join();
+        if (registry.IsFrozen()) {
+            EXPECT_NO_THROW((void)registry.ResolveOrder());
+            EXPECT_THROW(registry.Register(
+                MakeDescriptor("com.example/after-freeze")), McpError);
+        }
+    }
 }

@@ -133,19 +133,20 @@ bool JtiReplayCache::CheckAndStore(std::string_view jti,
                                    int64_t iat_seconds,
                                    int64_t now_seconds) {
     if (jti.empty()) return false;
+    (void)iat_seconds;
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = seen_.begin(); it != seen_.end();) {
         if (now_seconds - it->second > window_seconds_) it = seen_.erase(it);
         else ++it;
     }
+    std::string key(jti);
+    if (seen_.find(key) != seen_.end()) return false;
     while (seen_.size() >= max_entries_) {
         auto oldest = std::min_element(seen_.begin(), seen_.end(),
             [](const auto& a, const auto& b) { return a.second < b.second; });
         seen_.erase(oldest);
     }
-    std::string key(jti);
-    if (seen_.find(key) != seen_.end()) return false;
-    seen_.emplace(std::move(key), iat_seconds);
+    seen_.emplace(std::move(key), now_seconds);
     return true;
 }
 

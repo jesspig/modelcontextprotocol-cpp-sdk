@@ -16,6 +16,7 @@ public:
 
     [[nodiscard]] bool Authenticate();
     [[nodiscard]] std::string GetAccessToken();
+    [[nodiscard]] std::string GetAuthorizationHeader() const;
     [[nodiscard]] bool RefreshTokens();
     [[nodiscard]] bool StepUp(const std::vector<std::string>& required_scopes);
     [[nodiscard]] OAuthRecoveryOutcome RecoverFromChallenge(

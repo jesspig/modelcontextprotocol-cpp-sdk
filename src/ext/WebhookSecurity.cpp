@@ -339,7 +339,11 @@ std::optional<ParsedUrl> ParseUrl(std::string_view url) {
         for (char c : parsed.port) {
             if (c < '0' || c > '9') return std::nullopt;
         }
-        const int value = std::stoi(parsed.port);
+        if (parsed.port.size() > 5) return std::nullopt;
+        int value = 0;
+        for (char c : parsed.port) {
+            value = value * 10 + (c - '0');
+        }
         if (value <= 0 || value > 65535) return std::nullopt;
     }
     return parsed;

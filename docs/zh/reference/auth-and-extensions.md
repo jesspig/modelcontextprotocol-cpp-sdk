@@ -140,8 +140,8 @@ provider 不被其他公共头引用，三个钩子由调用方在 `HttpClientTr
 | `expected_nonce` | `std::optional<std::string>` | `nullopt` | 非空则证明必须携带同一 nonce |
 | `window_seconds` | `int64_t` | `300` | `iat` 新鲜度窗口 |
 | `now_seconds` | `int64_t` | `0` | `0` 表示改用 `NowSeconds()` |
-| 构造 | `explicit JtiReplayCache(int64_t window_seconds = 300)` | `300`（负数钳为 0） | 每次查表顺带清掉超窗条目 |
-| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | 空 `jti` 或已见过返回 `false`，否则记录并 `true`；`Clear` 清空回放表；两者加锁 |
+| 构造 | `explicit JtiReplayCache(int64_t window_seconds = 300, std::size_t max_entries = 10000)` | `300`（负数钳为 0）、`10000`（0 视作 1） | 每次查表按接收时间清掉超窗条目；满容量按接收时间淘汰最旧条目 |
+| `CheckAndStore` / `Clear` | `bool CheckAndStore(std::string_view jti, int64_t iat_seconds, int64_t now_seconds)` / `void Clear()` | — | 先按接收时间 `now_seconds` 清超窗并查重，再按容量淘汰；空 `jti` 或时间窗内已见返回 `false`，`iat_seconds` 不参与淘汰排序；`Clear` 清空回放表；两者加锁 |
 
 ### 无 OpenSSL 构建的行为
 

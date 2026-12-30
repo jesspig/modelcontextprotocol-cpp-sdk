@@ -2388,7 +2388,8 @@ TEST(StreamableHttpTransportTest, DPoPProofReplayRejected) {
     EXPECT_FALSE(cache.CheckAndStore("jti-first", now, now));
     EXPECT_TRUE(cache.CheckAndStore("jti-stale", now - 1000, now));
     EXPECT_TRUE(cache.CheckAndStore("jti-fresh", now, now));
-    EXPECT_TRUE(cache.CheckAndStore("jti-stale", now - 1000, now));
+    EXPECT_FALSE(cache.CheckAndStore("jti-stale", now - 1000, now));
+    EXPECT_TRUE(cache.CheckAndStore("jti-stale", now - 1000, now + 301));
     EXPECT_FALSE(cache.CheckAndStore("", now, now));
     server.Close();
 }

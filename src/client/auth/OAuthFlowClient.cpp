@@ -38,6 +38,15 @@ std::string RedactMarkers(std::string_view text) {
     return out;
 }
 
+void RedactLiteral(std::string& text, std::string_view secret) {
+    if (secret.empty()) return;
+    size_t pos = 0;
+    while ((pos = text.find(secret, pos)) != std::string::npos) {
+        text.replace(pos, secret.size(), "<redacted>");
+        pos += std::string("<redacted>").size();
+    }
+}
+
 } // namespace
 
 OAuthFlowClient::OAuthFlowClient(OAuthFlowOptions options)
@@ -60,7 +69,8 @@ OAuthClientOptions OAuthFlowClient::BuildProviderOptions() const {
     opts.scopes = options_.scopes;
     opts.resource = options_.resource;
     opts.token_cache = cache_;
-    opts.allow_legacy_metadata_fallback = true;
+    opts.allow_legacy_metadata_fallback =
+        options_.allow_legacy_metadata_fallback.value_or(false);
     opts.authorization_redirect_handler = options_.authorization_redirect_handler;
     opts.authorization_code_callback = options_.authorization_code_callback;
     opts.token_update_handler = options_.token_update_handler;
@@ -138,6 +148,16 @@ std::string OAuthFlowClient::GetAccessToken() {
     return cached->access_token;
 }
 
+std::string OAuthFlowClient::GetAuthorizationHeader() const {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (provider_) return provider_->GetAuthorizationHeader();
+    }
+    const auto cached = cache_->GetTokens();
+    if (!cached || cached->access_token.empty()) return {};
+    return "Bearer " + cached->access_token;
+}
+
 bool OAuthFlowClient::RefreshTokens() {
     return EnsureProvider().RefreshTokens();
 }
@@ -174,27 +194,22 @@ std::string OAuthFlowClient::Redact(std::string_view text) {
 std::string OAuthFlowClient::RedactSecrets(std::string_view text) const {
     std::string out = RedactMarkers(text);
     if (const auto cached = cache_->GetTokens()) {
-        if (!cached->access_token.empty()) {
-            size_t pos = 0;
-            while ((pos = out.find(cached->access_token, pos)) != std::string::npos) {
-                out.replace(pos, cached->access_token.size(), "<redacted>");
-                pos += std::string("<redacted>").size();
-            }
-        }
-        if (!cached->refresh_token.empty()) {
-            size_t pos = 0;
-            while ((pos = out.find(cached->refresh_token, pos)) != std::string::npos) {
-                out.replace(pos, cached->refresh_token.size(), "<redacted>");
-                pos += std::string("<redacted>").size();
+        RedactLiteral(out, cached->access_token);
+        RedactLiteral(out, cached->refresh_token);
+    }
+    if (options_.client_secret.has_value()) {
+        RedactLiteral(out, *options_.client_secret);
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (provider_) {
+            if (const auto dynamic_secret = provider_->ResolveClientSecret()) {
+                RedactLiteral(out, *dynamic_secret);
             }
         }
     }
-    if (options_.client_secret.has_value() && !options_.client_secret->empty()) {
-        size_t pos = 0;
-        while ((pos = out.find(*options_.client_secret, pos)) != std::string::npos) {
-            out.replace(pos, options_.client_secret->size(), "<redacted>");
-            pos += std::string("<redacted>").size();
-        }
+    if (const auto dpop_key = cache_->GetDpopKey()) {
+        RedactLiteral(out, dpop_key->d);
     }
     return out;
 }
